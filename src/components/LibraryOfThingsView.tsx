@@ -12,6 +12,7 @@ import {
   Download,
   Droplets,
   ExternalLink,
+  HandHeart,
   HeartPulse,
   LampDesk,
   Loader2,
@@ -38,6 +39,7 @@ import { buildGoogleMapsPlaceUrl } from '../utils/geo';
 import { ListItemModal } from './ListItemModal';
 import { BookingCheckoutModal } from './BookingCheckoutModal';
 import { DisputeModal } from './DisputeModal';
+import { NormalVolunteerDeliveriesPanel } from './NormalVolunteerDeliveriesPanel';
 
 const CATEGORIES: Array<'All' | LibraryCategory> = [
   'All',
@@ -102,6 +104,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
     createBooking,
     addConditionLog,
     cancelBooking,
+    requestVolunteerReturnPickup,
     startDownloadOfflineMap,
     isDownloadingMap,
     tileDownloadProgress,
@@ -112,7 +115,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
     showToast,
   } = useCommonsGrid();
 
-  const [activeTab, setActiveTab] = useState<'catalog' | 'bookings'>('catalog');
+  const [activeTab, setActiveTab] = useState<'catalog' | 'bookings' | 'deliveries'>('catalog');
   const [selectedCategory, setSelectedCategory] = useState<'All' | LibraryCategory>('All');
   const [listingFilter, setListingFilter] = useState<'all' | 'borrow' | 'sell'>('all');
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'available'>('all');
@@ -156,6 +159,17 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
       (b) => b.ownerId === currentUser.uid || b.userId === currentUser.uid
     );
   }, [bookings, currentUser]);
+
+  const openVolunteerDeliveriesCount = useMemo(
+    () =>
+      bookings.filter(
+        (b) =>
+          b.fulfillmentMethod === 'volunteer_delivery' &&
+          b.deliveryStatus !== 'delivered' &&
+          b.deliveryStatus !== 'not_needed'
+      ).length,
+    [bookings]
+  );
 
   const totalHeldDeposits = useMemo(
     () =>
@@ -336,11 +350,11 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
       <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
         {/* Sub-Navigation + Borrow/Buy Filter + Deposit Pill */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="grid grid-cols-2 sm:inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-2xs w-full sm:w-auto">
+          <div className="flex flex-wrap bg-white border border-slate-200 rounded-xl p-1 shadow-2xs w-full sm:w-auto gap-1">
             <button
               type="button"
               onClick={() => setActiveTab('catalog')}
-              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer ${
+              className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer ${
                 activeTab === 'catalog'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -351,7 +365,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
             <button
               type="button"
               onClick={() => setActiveTab('bookings')}
-              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'bookings'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -366,6 +380,27 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                 }`}
               >
                 {myBookings.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('deliveries')}
+              className={`w-full sm:w-auto px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5 ${
+                activeTab === 'deliveries'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <HandHeart className="w-3.5 h-3.5 shrink-0" />
+              <span>Volunteer Deliveries</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                  activeTab === 'deliveries'
+                    ? 'bg-slate-900 text-amber-400'
+                    : 'bg-amber-100 text-amber-900'
+                }`}
+              >
+                {openVolunteerDeliveriesCount}
               </span>
             </button>
           </div>
@@ -407,7 +442,9 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
           </div>
         </div>
 
-        {activeTab === 'catalog' ? (
+        {activeTab === 'deliveries' ? (
+          <NormalVolunteerDeliveriesPanel onOpenAuth={onOpenAuth} />
+        ) : activeTab === 'catalog' ? (
           <>
             {/* Mobile Compact Search + Visible Scrollable Category Bar */}
             <div className="lg:hidden space-y-3">
@@ -758,6 +795,40 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                             </a>
                           </div>
                         )}
+
+                        {/* Fulfillment & Live Volunteer Delivery Status Strip */}
+                        <div className="text-xs flex flex-wrap items-center gap-2 pt-0.5">
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              booking.fulfillmentMethod === 'volunteer_delivery'
+                                ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {booking.fulfillmentMethod === 'volunteer_delivery'
+                              ? '🚚 Volunteer Delivery Requested'
+                              : '🚶 Self-Pickup (No Volunteer)'}
+                          </span>
+                          {booking.fulfillmentMethod === 'volunteer_delivery' && (
+                            <span className="text-[11px] font-semibold text-emerald-700">
+                              {booking.deliveryStatus === 'awaiting_volunteer'
+                                ? booking.deliveryScheduledFor
+                                  ? `Rescheduled for ${booking.deliveryScheduledFor} (Open for volunteers)`
+                                  : 'Waiting for a volunteer to accept...'
+                                : booking.deliveryStatus === 'volunteer_assigned'
+                                ? `Volunteer ${booking.assignedVolunteerName} is ON THEIR WAY!`
+                                : booking.deliveryStatus === 'picked_up_en_route'
+                                ? `Volunteer ${booking.assignedVolunteerName} picked up item & is heading to you!`
+                                : 'Delivered by volunteer'}
+                            </span>
+                          )}
+                        </div>
+                        {booking.fulfillmentMethod === 'volunteer_delivery' &&
+                          booking.deliveryAddress && (
+                            <div className="text-[11px] text-amber-900 bg-amber-50/70 border border-amber-200/70 rounded-lg px-2.5 py-1.5">
+                              <strong>Deliver To:</strong> {booking.deliveryAddress}
+                            </div>
+                          )}
                       </div>
 
                       {/* Step 3 Action Buttons: Pickup Photo -> Picked Up | Return Photo -> Deposited Back | Dispute */}
@@ -789,18 +860,31 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                         )}
 
                         {isPickedUp && !isSell && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLogBooking(booking);
-                              setLogPhase('check-in');
-                              setLogCondition('Excellent');
-                            }}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Take Return Photo (Deposit Back)
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLogBooking(booking);
+                                setLogPhase('check-in');
+                                setLogCondition('Excellent');
+                              }}
+                              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Take Return Photo (Deposit Back)
+                            </button>
+                            {booking.deliveryStatus !== 'awaiting_volunteer' &&
+                              booking.deliveryStatus !== 'volunteer_assigned' && (
+                                <button
+                                  type="button"
+                                  onClick={() => requestVolunteerReturnPickup(booking.id)}
+                                  className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <HandHeart className="w-3.5 h-3.5" />
+                                  Request Volunteer Return
+                                </button>
+                              )}
+                          </>
                         )}
 
                         {(isPickedUp || isDone || isDisputed) && (

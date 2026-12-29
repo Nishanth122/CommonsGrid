@@ -37,6 +37,7 @@ import type {
   ConditionLog,
   CrisisPin,
   DisasterZone,
+  FulfillmentMethod,
   GovtDisasterAlert,
   LibraryItem,
   NetworkQuality,
@@ -211,8 +212,15 @@ interface CommonsGridContextValue {
       pickupWindow: string;
       purpose: string;
       paymentUtr: string;
+      fulfillmentMethod: FulfillmentMethod;
+      deliveryAddress?: string;
     }
   ) => Promise<Booking>;
+  acceptBookingDelivery: (bookingId: string) => void;
+  markBookingDeliveryPickedUp: (bookingId: string) => void;
+  markBookingDeliveryCompleted: (bookingId: string) => void;
+  rescheduleBookingDelivery: (bookingId: string, comfortableTime: string, note?: string) => void;
+  requestVolunteerReturnPickup: (bookingId: string) => void;
   addConditionLog: (bookingId: string, log: Omit<ConditionLog, 'id' | 'timestamp'>) => void;
   returnBooking: (bookingId: string) => void;
   cancelBooking: (bookingId: string) => void;
@@ -1124,12 +1132,15 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         pickupWindow: string;
         purpose: string;
         paymentUtr: string;
+        fulfillmentMethod: FulfillmentMethod;
+        deliveryAddress?: string;
       }
     ): Promise<Booking> => {
       const ownerUid = currentUser?.uid || 'guest';
       const isSell = item.listingMode === 'sell';
       const payableAmount = isSell ? item.salePrice ?? item.depositAmount : item.depositAmount;
       const handoverCode = String(Math.floor(1000 + Math.random() * 9000));
+      const needsVolunteer = data.fulfillmentMethod === 'volunteer_delivery';
 
       const booking: Booking = {
         id: `bk-${Date.now()}`,
@@ -1139,6 +1150,25 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         ownerId: ownerUid,
         itemOwnerName: item.ownerName,
         pickupAddress: item.pickupAddress || item.neighborhood,
+        pickupLat: item.lat,
+        pickupLng: item.lng,
+        fulfillmentMethod: data.fulfillmentMethod,
+        deliveryAddress: needsVolunteer
+          ? sanitizeText(data.deliveryAddress || 'Buyer/Borrower GPS Location', 220)
+          : undefined,
+        deliveryLat: needsVolunteer ? userLocation.lat : undefined,
+        deliveryLng: needsVolunteer ? userLocation.lng : undefined,
+        deliveryStatus: needsVolunteer ? 'awaiting_volunteer' : 'not_needed',
+        deliveryMessages: needsVolunteer
+          ? [
+              {
+                id: `dmsg-${Date.now()}`,
+                senderName: 'CommonsGrid Dispatch',
+                text: `Volunteer delivery requested — posted to Normal Mode Volunteer Deliveries queue.`,
+                timestamp: new Date().toISOString(),
+              },
+            ]
+          : [],
         itemUpiId: item.upiId,
         itemUpiQrDataUrl: item.upiQrDataUrl,
         userId: ownerUid,
@@ -1193,17 +1223,219 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
       pushNotification(
         isSell ? 'Purchase Confirmed (UPI Paid)' : 'Booking Confirmed (UPI Deposit Paid)',
-        `${item.name} — ₹${payableAmount} paid via UPI (Ref: ${booking.paymentUtr || 'Verified'}). Pickup Handover Code: #${handoverCode}.`,
+        `${item.name} — ₹${payableAmount} paid via UPI (Ref: ${booking.paymentUtr || 'Verified'}). ${
+          needsVolunteer
+            ? 'Volunteer pickup requested — waiting for a volunteer to accept.'
+            : 'Self-pickup selected.'
+        } Handover Code: #${handoverCode}.`,
         'booking'
       );
       showToast(
-        isSell
+        needsVolunteer
+          ? `Paid ₹${payableAmount}! Volunteer delivery task listed — Handover Code #${handoverCode}.`
+          : isSell
           ? `Purchased ${item.name} via UPI! Take a pickup photo on collection.`
           : `Booked ${item.name} (₹${payableAmount} deposit paid). Handover Code: #${handoverCode}`
       );
       return booking;
     },
-    [currentUser, pushNotification, showToast]
+    [currentUser, userLocation.lat, userLocation.lng, pushNotification, showToast]
+  );
+
+  // Normal Mode Volunteer Delivery Actions (strictly only for fulfillmentMethod === 'volunteer_delivery')
+  const acceptBookingDelivery = useCallback(
+    (bookingId: string) => {
+      const target = bookings.find((b) => b.id === bookingId);
+      if (!target || target.fulfillmentMethod !== 'volunteer_delivery') {
+        showToast('Only bookings requesting Volunteer Delivery can be accepted by a volunteer.');
+        return;
+      }
+      if (!currentUser || (currentUser.role !== 'volunteer' && currentUser.role !== 'admin')) {
+        showToast('Sign in with a Volunteer or Admin account to accept Normal Mode deliveries.');
+        return;
+      }
+
+      const volName = sanitizeText(currentUser.displayName || 'Volunteer', FIELD_LIMITS.AUTHOR_NAME);
+      const msg = {
+        id: `bmsg-${Date.now()}`,
+        senderName: volName,
+        text: `🚚 ${volName} accepted this delivery and is ON THEIR WAY to pick up "${target.itemName}"!`,
+        timestamp: new Date().toISOString(),
+      };
+
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                deliveryStatus: 'volunteer_assigned',
+                assignedVolunteerName: volName,
+                assignedVolunteerUid: currentUser.uid,
+                deliveryScheduledFor: undefined,
+                deliveryMessages: [...(b.deliveryMessages || []), msg],
+              }
+            : b
+        )
+      );
+
+      pushNotification(
+        '🚚 Volunteer On Their Way!',
+        `${volName} accepted delivery for "${target.itemName}" and is heading to pickup now.`,
+        'volunteer'
+      );
+      showToast(`Accepted delivery — sent "On my way!" message to ${target.userName}.`);
+    },
+    [bookings, currentUser, pushNotification, showToast]
+  );
+
+  const markBookingDeliveryPickedUp = useCallback(
+    (bookingId: string) => {
+      const target = bookings.find((b) => b.id === bookingId);
+      if (!target || target.fulfillmentMethod !== 'volunteer_delivery') return;
+      const volName = sanitizeText(
+        currentUser?.displayName || target.assignedVolunteerName || 'Volunteer',
+        FIELD_LIMITS.AUTHOR_NAME
+      );
+      const msg = {
+        id: `bmsg-${Date.now()}`,
+        senderName: volName,
+        text: `📦 ${volName} picked up "${target.itemName}" from owner and is en route to ${target.deliveryAddress || 'recipient'}!`,
+        timestamp: new Date().toISOString(),
+      };
+
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                status: b.listingMode === 'sell' ? b.status : 'picked_up',
+                deliveryStatus: 'picked_up_en_route',
+                deliveryMessages: [...(b.deliveryMessages || []), msg],
+              }
+            : b
+        )
+      );
+      pushNotification(
+        '📦 Volunteer Picked Up Your Item',
+        `${volName} collected "${target.itemName}" and is heading to your delivery address.`,
+        'volunteer'
+      );
+      showToast('Marked Picked Up from Owner — heading to recipient!');
+    },
+    [bookings, currentUser, pushNotification, showToast]
+  );
+
+  const markBookingDeliveryCompleted = useCallback(
+    (bookingId: string) => {
+      const target = bookings.find((b) => b.id === bookingId);
+      if (!target || target.fulfillmentMethod !== 'volunteer_delivery') return;
+      const volName = sanitizeText(
+        currentUser?.displayName || target.assignedVolunteerName || 'Volunteer',
+        FIELD_LIMITS.AUTHOR_NAME
+      );
+      const msg = {
+        id: `bmsg-${Date.now()}`,
+        senderName: volName,
+        text: `✅ ${volName} delivered "${target.itemName}" successfully!`,
+        timestamp: new Date().toISOString(),
+      };
+
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                status: b.listingMode === 'sell' ? 'completed_sale' : 'picked_up',
+                deliveryStatus: 'delivered',
+                deliveryMessages: [...(b.deliveryMessages || []), msg],
+              }
+            : b
+        )
+      );
+      pushNotification(
+        '✅ Item Delivered by Volunteer',
+        `"${target.itemName}" has been delivered by ${volName}.`,
+        'volunteer'
+      );
+      showToast('Marked delivery completed!');
+    },
+    [bookings, currentUser, pushNotification, showToast]
+  );
+
+  const rescheduleBookingDelivery = useCallback(
+    (bookingId: string, comfortableTime: string, note?: string) => {
+      const target = bookings.find((b) => b.id === bookingId);
+      if (!target || target.fulfillmentMethod !== 'volunteer_delivery') return;
+
+      const cleanTime = sanitizeText(comfortableTime, 40);
+      const cleanNote = note ? sanitizeText(note, 140) : '';
+      const volName = sanitizeText(currentUser?.displayName || 'Volunteer', FIELD_LIMITS.AUTHOR_NAME);
+      const msg = {
+        id: `bmsg-${Date.now()}`,
+        senderName: volName,
+        text: `🕒 ${volName} is not available right now — pushed to ${cleanTime} & relisted in Open Deliveries.${
+          cleanNote ? ` Note: ${cleanNote}` : ''
+        }`,
+        timestamp: new Date().toISOString(),
+      };
+
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                deliveryStatus: 'awaiting_volunteer',
+                assignedVolunteerName: undefined,
+                assignedVolunteerUid: undefined,
+                deliveryScheduledFor: cleanTime,
+                deliveryMessages: [...(b.deliveryMessages || []), msg],
+              }
+            : b
+        )
+      );
+      pushNotification(
+        '🕒 Delivery Rescheduled & Relisted',
+        `"${target.itemName}" delivery pushed to ${cleanTime} and relisted in Open Deliveries.`,
+        'volunteer'
+      );
+      showToast(`Delivery pushed to ${cleanTime}, cleared from My Active Deliveries, and relisted.`);
+    },
+    [bookings, currentUser, pushNotification, showToast]
+  );
+
+  const requestVolunteerReturnPickup = useCallback(
+    (bookingId: string) => {
+      const target = bookings.find((b) => b.id === bookingId);
+      if (!target) return;
+      const msg = {
+        id: `bmsg-${Date.now()}`,
+        senderName: currentUser?.displayName || target.userName,
+        text: `🔄 Requested volunteer pickup to return "${target.itemName}" back to owner (${target.pickupAddress || 'Owner Hub'}).`,
+        timestamp: new Date().toISOString(),
+      };
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                fulfillmentMethod: 'volunteer_delivery',
+                deliveryStatus: 'awaiting_volunteer',
+                assignedVolunteerName: undefined,
+                assignedVolunteerUid: undefined,
+                deliveryScheduledFor: 'Return Pickup',
+                deliveryMessages: [...(b.deliveryMessages || []), msg],
+              }
+            : b
+        )
+      );
+      pushNotification(
+        '🔄 Return Pickup Requested',
+        `Listed "${target.itemName}" in Volunteer Deliveries for return pickup to owner.`,
+        'volunteer'
+      );
+      showToast('Listed for Volunteer Return Pickup!');
+    },
+    [bookings, currentUser, pushNotification, showToast]
   );
 
   const addConditionLog = useCallback(
@@ -2098,6 +2330,11 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     libraryItems,
     bookings,
     createBooking,
+    acceptBookingDelivery,
+    markBookingDeliveryPickedUp,
+    markBookingDeliveryCompleted,
+    rescheduleBookingDelivery,
+    requestVolunteerReturnPickup,
     addConditionLog,
     returnBooking,
     cancelBooking,

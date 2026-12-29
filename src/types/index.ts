@@ -32,6 +32,13 @@ export type CrisisUrgency = 'critical' | 'high' | 'standard';
 
 export type ListingMode = 'borrow' | 'sell';
 export type PaymentMethod = 'upi';
+export type FulfillmentMethod = 'self_pickup' | 'volunteer_delivery';
+export type DeliveryStatus =
+  | 'not_needed'
+  | 'awaiting_volunteer'
+  | 'volunteer_assigned'
+  | 'picked_up_en_route'
+  | 'delivered';
 
 export interface LibraryItem {
   id: string;
@@ -100,6 +107,17 @@ export interface Booking {
   ownerId: string;
   itemOwnerName?: string;
   pickupAddress?: string;
+  pickupLat?: number;
+  pickupLng?: number;
+  fulfillmentMethod: FulfillmentMethod;
+  deliveryAddress?: string;
+  deliveryLat?: number;
+  deliveryLng?: number;
+  deliveryStatus: DeliveryStatus;
+  assignedVolunteerName?: string;
+  assignedVolunteerUid?: string;
+  deliveryScheduledFor?: string;
+  deliveryMessages?: CrisisPinMessage[];
   itemUpiId?: string;
   itemUpiQrDataUrl?: string;
   userId: string;

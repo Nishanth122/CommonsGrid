@@ -4,11 +4,14 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  HandHeart,
+  MapPin,
   QrCode,
   ShieldCheck,
+  UserCheck,
   X,
 } from 'lucide-react';
-import type { LibraryItem } from '../types';
+import type { FulfillmentMethod, LibraryItem } from '../types';
 import { FIELD_LIMITS } from '../utils/security';
 import { buildFallbackUpiQrUrl, buildUpiDeepLink } from '../utils/upi';
 
@@ -21,6 +24,8 @@ interface BookingCheckoutModalProps {
     pickupWindow: string;
     purpose: string;
     paymentUtr: string;
+    fulfillmentMethod: FulfillmentMethod;
+    deliveryAddress?: string;
   }) => Promise<void>;
   onCopyFeedback: (msg: string) => void;
 }
@@ -38,6 +43,8 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
   const [startDate, setStartDate] = useState(todayStr);
   const [endDate, setEndDate] = useState(tomorrowStr);
   const [pickupWindow, setPickupWindow] = useState('10:00 AM - 12:00 PM');
+  const [fulfillmentMethod, setFulfillmentMethod] = useState<FulfillmentMethod>('self_pickup');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
   const [purpose, setPurpose] = useState('');
   const [paymentUtr, setPaymentUtr] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -78,10 +85,15 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
         pickupWindow,
         purpose: purpose.trim() || (isSell ? 'Neighborhood purchase' : 'Neighborhood household use'),
         paymentUtr: paymentUtr.trim(),
+        fulfillmentMethod,
+        deliveryAddress:
+          fulfillmentMethod === 'volunteer_delivery' ? deliveryAddress.trim() : undefined,
       });
       setStep('details');
       setPaymentUtr('');
       setPurpose('');
+      setFulfillmentMethod('self_pickup');
+      setDeliveryAddress('');
       onClose();
     } catch (err) {
       onCopyFeedback(
@@ -233,6 +245,67 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
                 </select>
               </div>
 
+              {/* Pickup Method Choice: Self-Pickup vs Need Volunteer Delivery */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  How will you receive this item?
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFulfillmentMethod('self_pickup')}
+                    className={`p-3 rounded-xl border-2 text-left cursor-pointer ${
+                      fulfillmentMethod === 'self_pickup'
+                        ? 'border-slate-900 bg-slate-50 text-slate-900'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-bold text-xs">
+                      <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>I&apos;ll Pick It Up</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      Self-pickup from owner (no volunteer needed)
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFulfillmentMethod('volunteer_delivery')}
+                    className={`p-3 rounded-xl border-2 text-left cursor-pointer ${
+                      fulfillmentMethod === 'volunteer_delivery'
+                        ? 'border-amber-500 bg-amber-50 text-amber-950'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-bold text-xs">
+                      <HandHeart className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Need Volunteer</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      Volunteer picks up &amp; delivers to you
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {fulfillmentMethod === 'volunteer_delivery' && (
+                <div>
+                  <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-amber-600" />
+                    Your Delivery Address <span className="text-red-500">*</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    required
+                    maxLength={220}
+                    value={deliveryAddress}
+                    onChange={(e) => setDeliveryAddress(e.target.value)}
+                    placeholder="House/Flat No., Street, Landmark, Area, Pincode for volunteer delivery..."
+                    className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-xs"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Note for {item.ownerName}
@@ -264,6 +337,15 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
                   onClick={() => {
                     if (!isSell && endDate < startDate) {
                       onCopyFeedback('Return date must be on or after pickup date.');
+                      return;
+                    }
+                    if (
+                      fulfillmentMethod === 'volunteer_delivery' &&
+                      deliveryAddress.trim().length < 5
+                    ) {
+                      onCopyFeedback(
+                        'Please enter your full Delivery Address so a volunteer can deliver the item.'
+                      );
                       return;
                     }
                     setStep('confirm');
@@ -317,6 +399,22 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
                     {item.pickupAddress || item.neighborhood}
                   </span>
                 </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-500 shrink-0">Fulfillment</span>
+                  <span className="font-bold text-right text-slate-900">
+                    {fulfillmentMethod === 'volunteer_delivery'
+                      ? '🚚 Volunteer Pickup & Delivery'
+                      : '🚶 Self-Pickup (No Volunteer)'}
+                  </span>
+                </div>
+                {fulfillmentMethod === 'volunteer_delivery' && deliveryAddress && (
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500 shrink-0">Deliver To</span>
+                    <span className="font-semibold text-amber-800 text-right">
+                      {deliveryAddress}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500">Schedule</span>
                   <span className="font-semibold text-slate-800">

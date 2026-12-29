@@ -100,7 +100,10 @@ service cloud.firestore {
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.keys().hasOnly([
           'id', 'itemId', 'itemName', 'listingMode', 'ownerId', 'itemOwnerName',
-          'pickupAddress', 'itemUpiId', 'itemUpiQrDataUrl', 'userId', 'userName',
+          'pickupAddress', 'pickupLat', 'pickupLng', 'fulfillmentMethod',
+          'deliveryAddress', 'deliveryLat', 'deliveryLng', 'deliveryStatus',
+          'assignedVolunteerName', 'assignedVolunteerUid', 'deliveryScheduledFor',
+          'deliveryMessages', 'itemUpiId', 'itemUpiQrDataUrl', 'userId', 'userName',
           'startDate', 'endDate', 'pickupWindow', 'purpose',
           'depositAmount', 'paymentMethod', 'paymentStatus', 'paymentUtr',
           'handoverCode', 'depositStatus', 'status', 'conditionLogs',
