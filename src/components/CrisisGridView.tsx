@@ -71,6 +71,7 @@ export const CrisisGridView: React.FC = () => {
   const [category, setCategory] = useState<CrisisCategory>('Power');
   const [urgency, setUrgency] = useState<CrisisUrgency>('critical');
   const [title, setTitle] = useState('');
+  const [address, setAddress] = useState('');
   const [description, setDescription] = useState('');
   const [authorName, setAuthorName] = useState(currentUser?.displayName || '');
   const [contactNote, setContactNote] = useState('');
@@ -126,12 +127,14 @@ export const CrisisGridView: React.FC = () => {
         urgency: composerType === 'need' ? urgency : 'standard',
         lat: Number((userLocation.lat + jitter()).toFixed(5)),
         lng: Number((userLocation.lng + jitter()).toFixed(5)),
+        address: address.trim() || undefined,
         authorName: authorName.trim() || 'Local Resident',
         contactNote: contactNote.trim() || undefined,
         source: 'resident',
       });
       setComposerType(null);
       setTitle('');
+      setAddress('');
       setDescription('');
       setContactNote('');
       setMobileTab('feed');
@@ -403,6 +406,11 @@ export const CrisisGridView: React.FC = () => {
                       <div className="font-bold text-sm text-white leading-snug">
                         {pair.needPin.title}
                       </div>
+                      {pair.needPin.address && (
+                        <div className="text-[11px] text-amber-300 font-semibold">
+                          📍 {pair.needPin.address}
+                        </div>
+                      )}
                       <p className="text-xs text-zinc-400">{pair.needPin.description}</p>
 
                       {pair.supplyPin && (
@@ -728,7 +736,22 @@ export const CrisisGridView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-bold text-zinc-300 mb-1">
-                  Location / Doorstep Note
+                  Full Address <span className="text-red-400">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={220}
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="House/Flat No., Street, Landmark, Area..."
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-700 text-sm text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-zinc-300 mb-1">
+                  Extra Details / Doorstep Note
                 </label>
                 <input
                   type="text"

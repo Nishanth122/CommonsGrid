@@ -99,10 +99,12 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.keys().hasOnly([
-          'id', 'itemId', 'itemName', 'ownerId', 'userId', 'userName',
+          'id', 'itemId', 'itemName', 'listingMode', 'ownerId', 'itemOwnerName',
+          'pickupAddress', 'itemUpiId', 'itemUpiQrDataUrl', 'userId', 'userName',
           'startDate', 'endDate', 'pickupWindow', 'purpose',
-          'depositAmount', 'depositStatus', 'status', 'conditionLogs',
-          'reminderSent', 'createdAt'
+          'depositAmount', 'paymentMethod', 'paymentStatus', 'paymentUtr',
+          'handoverCode', 'depositStatus', 'status', 'conditionLogs',
+          'dispute', 'reminderSent', 'createdAt'
         ])
         && validString(request.resource.data.itemName, 2, 120)
         && validString(request.resource.data.purpose, 1, 240)
@@ -129,7 +131,8 @@ service cloud.firestore {
 
       allow create: if request.resource.data.keys().hasOnly([
           'id', 'type', 'category', 'title', 'description', 'urgency',
-          'lat', 'lng', 'authorName', 'contactNote', 'status',
+          'lat', 'lng', 'address', 'authorName', 'contactNote', 'status',
+          'messages', 'scheduledForTime', 'lastRescheduledBy',
           'source', 'libraryItemId', 'createdAt', 'synced', 'deviceId'
         ])
         && request.resource.data.type in ['have', 'need']
@@ -139,6 +142,7 @@ service cloud.firestore {
         && validString(request.resource.data.title, 3, 100)
         && validString(request.resource.data.description, 1, 280)
         && validString(request.resource.data.authorName, 1, 60)
+        && (!('address' in request.resource.data) || validString(request.resource.data.address, 0, 220))
         && (!('contactNote' in request.resource.data) || validString(request.resource.data.contactNote, 0, 100))
         && validCoord(request.resource.data.lat, request.resource.data.lng);
 

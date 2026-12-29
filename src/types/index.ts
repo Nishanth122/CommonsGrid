@@ -47,6 +47,7 @@ export interface LibraryItem {
   ownerId: string;
   ownerName: string;
   neighborhood: string;
+  pickupAddress?: string;
   depositAmount: number; // Used when listingMode === 'borrow'
   dailyFee: number;
   status: 'available' | 'borrowed' | 'sold' | 'maintenance';
@@ -98,6 +99,7 @@ export interface Booking {
   listingMode: ListingMode;
   ownerId: string;
   itemOwnerName?: string;
+  pickupAddress?: string;
   itemUpiId?: string;
   itemUpiQrDataUrl?: string;
   userId: string;
@@ -135,6 +137,7 @@ export interface CrisisPin {
   urgency: CrisisUrgency;
   lat: number;
   lng: number;
+  address?: string;
   authorName: string;
   contactNote?: string;
   status: 'open' | 'claimed' | 'fulfilled';

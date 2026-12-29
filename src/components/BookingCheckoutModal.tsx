@@ -303,9 +303,15 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
                     {isSell ? 'Buy (Sale)' : 'Borrow (Refundable Deposit)'}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Owner / Hub</span>
-                  <span className="font-semibold text-slate-800">{item.ownerName}</span>
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-500 shrink-0">Owner / Hub</span>
+                  <span className="font-semibold text-slate-800 text-right">{item.ownerName}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-500 shrink-0">Pickup Address</span>
+                  <span className="font-semibold text-slate-800 text-right">
+                    {item.pickupAddress || item.neighborhood}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Schedule</span>

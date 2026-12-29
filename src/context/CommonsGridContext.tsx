@@ -1015,6 +1015,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         listingMode: item.listingMode || 'borrow',
         ownerId: ownerUid,
         itemOwnerName: item.ownerName,
+        pickupAddress: item.pickupAddress || item.neighborhood,
         itemUpiId: item.upiId,
         itemUpiQrDataUrl: item.upiQrDataUrl,
         userId: ownerUid,
@@ -1378,6 +1379,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         name: sanitizeText(item.name, FIELD_LIMITS.ITEM_NAME),
         description: sanitizeText(item.description, FIELD_LIMITS.ITEM_DESC),
         neighborhood: sanitizeText(item.neighborhood, 100),
+        pickupAddress: item.pickupAddress ? sanitizeText(item.pickupAddress, 220) : undefined,
         ownerId: item.ownerId || currentUser?.uid || 'demo-admin-1',
         ownerName: sanitizeText(item.ownerName, FIELD_LIMITS.AUTHOR_NAME),
         id: `lib-${Date.now()}`,
@@ -1485,6 +1487,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
       const cleanTitle = sanitizeText(pinData.title, FIELD_LIMITS.PIN_TITLE);
       const cleanDesc = sanitizeText(pinData.description, FIELD_LIMITS.PIN_DESC);
+      const cleanAddress = pinData.address ? sanitizeText(pinData.address, 220) : undefined;
       const cleanAuthor = sanitizeText(pinData.authorName || 'Local Resident', FIELD_LIMITS.AUTHOR_NAME);
       const cleanContact = pinData.contactNote
         ? sanitizeText(pinData.contactNote, FIELD_LIMITS.PIN_CONTACT)
@@ -1503,6 +1506,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         ...pinData,
         title: cleanTitle,
         description: cleanDesc || cleanTitle,
+        address: cleanAddress,
         authorName: cleanAuthor || 'Local Resident',
         contactNote: cleanContact,
         lat: Number(safeLat.toFixed(5)),

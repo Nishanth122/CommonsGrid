@@ -735,6 +735,14 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                             {booking.paymentUtr ? ` (UTR: ${booking.paymentUtr})` : ''}
                           </span>
                         </div>
+                        {booking.pickupAddress && (
+                          <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>Pickup Address:</strong> {booking.pickupAddress}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       {/* Step 3 Action Buttons: Pickup Photo -> Picked Up | Return Photo -> Deposited Back | Dispute */}

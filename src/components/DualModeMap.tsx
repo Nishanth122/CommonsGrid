@@ -307,7 +307,11 @@ export const DualModeMap: React.FC<DualModeMapProps> = ({
       marker.bindPopup(
         `<div style="font-size:12px"><strong>${badge}</strong><br/>${escapeHtml(
           pin.title
-        )}<br/><span style="opacity:0.75">${escapeHtml(pin.authorName)}</span></div>`
+        )}${
+          pin.address
+            ? `<br/><span style="opacity:0.85">📍 ${escapeHtml(pin.address)}</span>`
+            : ''
+        }<br/><span style="opacity:0.75">${escapeHtml(pin.authorName)}</span></div>`
       );
       marker.on('click', () => onSelectPin?.(pin));
       marker.addTo(layerGroup);
