@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Send,
   Shield,
+  ShieldPlus,
   Trash2,
   UserCheck,
   UserX,
@@ -37,6 +38,14 @@ export const AdminDashboardPage: React.FC = () => {
     signInDemoAccount,
     userLocation,
     effectiveCrisisPins,
+    rawCrisisPins,
+    fulfillCrisisPin,
+    deleteCrisisPin,
+    adminEmails,
+    grantAdminAccess,
+    revokeAdminAccess,
+    bookings,
+    returnBooking,
     disasterZone,
     triggerDisasterZone,
     deactivateDisasterZone,
@@ -56,7 +65,7 @@ export const AdminDashboardPage: React.FC = () => {
   } = useCommonsGrid();
 
   // Admin Login Form state
-  const [email, setEmail] = useState('admin@commonsgrid.org');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -71,6 +80,10 @@ export const AdminDashboardPage: React.FC = () => {
   const [zoneEta, setZoneEta] = useState(
     disasterZone?.etaText ?? 'Severe conditions expected within 45 mins'
   );
+
+  // Admin Access Management state
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [adminRoleFeedback, setAdminRoleFeedback] = useState<string | null>(null);
 
   // Quick Add Library Item state
   const [newItemName, setNewItemName] = useState('');
@@ -641,6 +654,192 @@ export const AdminDashboardPage: React.FC = () => {
             </table>
           </div>
         </section>
+
+        {/* Row 3: Admin Access Control (Add / Remove Admins) & Crisis Pin Moderation */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Add / Remove Admins */}
+          <section className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div className="flex items-center gap-2">
+              <ShieldPlus className="w-5 h-5 text-indigo-400" />
+              <div>
+                <h2 className="font-bold text-base">Manage Admins (Add / Remove)</h2>
+                <p className="text-xs text-slate-400">
+                  Grant or revoke verified Admin privileges. Your active account is protected from
+                  self-removal.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newAdminEmail.trim()) return;
+                const res = await grantAdminAccess(newAdminEmail);
+                setAdminRoleFeedback(res.message);
+                if (res.ok) setNewAdminEmail('');
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="email"
+                required
+                value={newAdminEmail}
+                onChange={(e) => setNewAdminEmail(e.target.value)}
+                placeholder="new.admin@example.com"
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white"
+              />
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shrink-0 cursor-pointer"
+              >
+                Add Admin
+              </button>
+            </form>
+
+            {adminRoleFeedback && (
+              <div className="text-[11px] bg-slate-950 border border-indigo-500/40 text-indigo-200 rounded-xl p-2.5 break-all">
+                {adminRoleFeedback}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {/* Active Signed-in Primary Admin */}
+              <div className="bg-slate-950 border border-indigo-500/40 rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-bold text-white truncate">
+                    {currentUser?.email || currentUser?.displayName || 'Active Admin'}
+                  </div>
+                  <div className="text-[10px] text-indigo-300 font-semibold uppercase">
+                    Current Session · Verified Admin
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-indigo-600/30 text-indigo-200 text-[10px] font-bold shrink-0">
+                  Protected
+                </span>
+              </div>
+
+              {/* Additional Admins */}
+              {adminEmails
+                .filter(
+                  (addr) =>
+                    !currentUser?.email || addr.toLowerCase() !== currentUser.email.toLowerCase()
+                )
+                .map((addr) => (
+                  <div
+                    key={addr}
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-semibold text-slate-200 truncate">{addr}</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await revokeAdminAccess(addr);
+                        setAdminRoleFeedback(res.message);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-red-900/60 hover:bg-red-700 text-red-200 hover:text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </section>
+
+          {/* Crisis Grid Moderation + Bookings Oversight */}
+          <section className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-5">
+            <div className="space-y-3">
+              <div>
+                <h2 className="font-bold text-base">
+                  Crisis Grid Pin Moderation ({rawCrisisPins.length})
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Verify, mark fulfilled, or delete spam/false emergency pins in real time.
+                </p>
+              </div>
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {rawCrisisPins.map((pin) => (
+                  <div
+                    key={pin.id}
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`text-[10px] font-black uppercase px-1.5 py-0.5 rounded ${
+                            pin.type === 'need'
+                              ? 'bg-red-600 text-white'
+                              : 'bg-emerald-600 text-white'
+                          }`}
+                        >
+                          {pin.type === 'need' ? 'I NEED' : 'I HAVE'}
+                        </span>
+                        <span className="font-bold text-white truncate">{pin.title}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {pin.category} · {pin.authorName} · Status:{' '}
+                        <strong className="text-slate-200">{pin.status}</strong>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {pin.status !== 'fulfilled' && (
+                        <button
+                          type="button"
+                          onClick={() => fulfillCrisisPin(pin.id)}
+                          className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          Fulfill
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => deleteCrisisPin(pin.id)}
+                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-700 text-slate-300 hover:text-white cursor-pointer"
+                        title="Delete spam or resolved pin"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-slate-800 space-y-2.5">
+              <h3 className="font-bold text-sm">
+                Active Library Bookings &amp; Deposits ({bookings.length})
+              </h3>
+              <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                {bookings.map((bk) => (
+                  <div
+                    key={bk.id}
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">{bk.itemName}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {bk.userName} · {bk.startDate} → {bk.endDate} · ₹{bk.depositAmount} (
+                        {bk.depositStatus})
+                      </div>
+                    </div>
+                    {bk.status === 'active' ? (
+                      <button
+                        type="button"
+                        onClick={() => returnBooking(bk.id)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                      >
+                        Force Return &amp; Release
+                      </button>
+                    ) : (
+                      <span className="text-[10px] uppercase font-bold text-emerald-400 shrink-0">
+                        {bk.status}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
   );

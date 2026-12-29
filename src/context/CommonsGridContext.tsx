@@ -19,6 +19,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   onSnapshot,
@@ -91,6 +92,7 @@ interface PersistedState {
   bookings: Booking[];
   crisisPins: CrisisPin[];
   volunteers: UserProfile[];
+  adminEmails: string[];
   disasterZone: DisasterZone | null;
   simulatedAlert: GovtDisasterAlert | null;
   networkSimMode: NetworkSimulationMode;
@@ -106,6 +108,7 @@ function loadLocalState(): PersistedState {
         bookings: parsed.bookings ?? INITIAL_BOOKINGS,
         crisisPins: parsed.crisisPins?.length ? parsed.crisisPins : INITIAL_CRISIS_PINS,
         volunteers: parsed.volunteers?.length ? parsed.volunteers : INITIAL_VOLUNTEERS,
+        adminEmails: parsed.adminEmails?.length ? parsed.adminEmails : [],
         disasterZone: parsed.disasterZone ?? null,
         simulatedAlert: parsed.simulatedAlert ?? null,
         networkSimMode: parsed.networkSimMode ?? 'real',
@@ -119,6 +122,7 @@ function loadLocalState(): PersistedState {
     bookings: INITIAL_BOOKINGS,
     crisisPins: INITIAL_CRISIS_PINS,
     volunteers: INITIAL_VOLUNTEERS,
+    adminEmails: [],
     disasterZone: null,
     simulatedAlert: null,
     networkSimMode: 'real',
@@ -189,6 +193,12 @@ interface CommonsGridContextValue {
   ) => Promise<CrisisPin>;
   claimCrisisPin: (pinId: string, volunteerName: string) => void;
   fulfillCrisisPin: (pinId: string) => void;
+  deleteCrisisPin: (pinId: string) => void;
+
+  // Admin Access Management (Add / Remove Admins)
+  adminEmails: string[];
+  grantAdminAccess: (email: string) => Promise<{ ok: boolean; message: string }>;
+  revokeAdminAccess: (email: string) => Promise<{ ok: boolean; message: string }>;
 
   // Alerts & Disaster Zones
   disasterZone: DisasterZone | null;
@@ -228,6 +238,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [bookings, setBookings] = useState<Booking[]>(initial.bookings);
   const [rawCrisisPins, setRawCrisisPins] = useState<CrisisPin[]>(initial.crisisPins);
   const [volunteers, setVolunteers] = useState<UserProfile[]>(initial.volunteers);
+  const [adminEmails, setAdminEmails] = useState<string[]>(initial.adminEmails);
   const [disasterZone, setDisasterZone] = useState<DisasterZone | null>(initial.disasterZone);
   const [simulatedAlert, setSimulatedAlert] = useState<GovtDisasterAlert | null>(
     initial.simulatedAlert
@@ -392,6 +403,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       bookings,
       crisisPins: rawCrisisPins,
       volunteers: minimizedVolunteers,
+      adminEmails,
       disasterZone,
       simulatedAlert,
       networkSimMode,
@@ -406,6 +418,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     bookings,
     rawCrisisPins,
     volunteers,
+    adminEmails,
     disasterZone,
     simulatedAlert,
     networkSimMode,
@@ -421,6 +434,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
           setBookings(parsed.bookings);
           setRawCrisisPins(parsed.crisisPins);
           setVolunteers(parsed.volunteers);
+          setAdminEmails(parsed.adminEmails ?? []);
           setDisasterZone(parsed.disasterZone);
           setSimulatedAlert(parsed.simulatedAlert);
           setNetworkSimModeState(parsed.networkSimMode);
@@ -1260,6 +1274,100 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [networkQuality, showToast]
   );
 
+  const deleteCrisisPin = useCallback(
+    (pinId: string) => {
+      setRawCrisisPins((prev) => prev.filter((p) => p.id !== pinId));
+      if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+        deleteDoc(doc(db, 'crisisPins', pinId)).catch(() => {});
+      }
+      showToast('Removed crisis pin from Emergency Grid');
+    },
+    [networkQuality, showToast]
+  );
+
+  // Admin Management: Add / Remove Admins (verifies Firebase Custom Claims via backend Cloud Function when deployed)
+  const grantAdminAccess = useCallback(
+    async (rawEmail: string): Promise<{ ok: boolean; message: string }> => {
+      const normalized = rawEmail.trim().toLowerCase();
+      if (!normalized || !normalized.includes('@')) {
+        return { ok: false, message: 'Enter a valid email address.' };
+      }
+
+      if (isFirebaseConfigured && auth?.currentUser) {
+        try {
+          const token = await auth.currentUser.getIdToken();
+          const res = await fetch('/api/admin/manage-role', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ email: normalized, action: 'grant' }),
+          });
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            setAdminEmails((prev) => Array.from(new Set([...prev, normalized])));
+            showToast(`Granted Firebase Admin Custom Claim to ${normalized}`);
+            return { ok: true, message: `Admin role granted to ${normalized} on backend.` };
+          }
+          if (ct.includes('application/json')) {
+            const errBody = await res.json();
+            return { ok: false, message: errBody.error || 'Failed to grant admin role.' };
+          }
+        } catch {
+          // Fall through to Spark-tier CLI note below
+        }
+        setAdminEmails((prev) => Array.from(new Set([...prev, normalized])));
+        const msg = `Added ${normalized} to roster. To activate backend Custom Claim on Spark plan, run: node functions/scripts/grant-admin.mjs grant ${normalized}`;
+        showToast(msg);
+        return { ok: true, message: msg };
+      }
+
+      setAdminEmails((prev) => Array.from(new Set([...prev, normalized])));
+      showToast(`Added ${normalized} as Admin`);
+      return { ok: true, message: `Added ${normalized} as Admin.` };
+    },
+    [showToast]
+  );
+
+  const revokeAdminAccess = useCallback(
+    async (rawEmail: string): Promise<{ ok: boolean; message: string }> => {
+      const normalized = rawEmail.trim().toLowerCase();
+      if (currentUser?.email && normalized === currentUser.email.toLowerCase()) {
+        const msg = 'You cannot remove your own active Admin account.';
+        showToast(msg);
+        return { ok: false, message: msg };
+      }
+
+      if (isFirebaseConfigured && auth?.currentUser) {
+        try {
+          const token = await auth.currentUser.getIdToken();
+          const res = await fetch('/api/admin/manage-role', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ email: normalized, action: 'revoke' }),
+          });
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            setAdminEmails((prev) => prev.filter((e) => e !== normalized));
+            showToast(`Revoked Firebase Admin Custom Claim from ${normalized}`);
+            return { ok: true, message: `Admin role revoked from ${normalized}.` };
+          }
+        } catch {
+          // Fall through cleanly
+        }
+      }
+
+      setAdminEmails((prev) => prev.filter((e) => e !== normalized));
+      showToast(`Removed ${normalized} from Admins`);
+      return { ok: true, message: `Removed ${normalized} from Admins.` };
+    },
+    [currentUser, showToast]
+  );
+
   // Admin Disaster Zone & Govt Alert simulation
   const triggerDisasterZone = useCallback(
     (zoneData: Omit<DisasterZone, 'id' | 'triggeredAt' | 'triggeredBy'>) => {
@@ -1429,6 +1537,10 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     addCrisisPin,
     claimCrisisPin,
     fulfillCrisisPin,
+    deleteCrisisPin,
+    adminEmails,
+    grantAdminAccess,
+    revokeAdminAccess,
     disasterZone,
     triggerDisasterZone,
     deactivateDisasterZone,

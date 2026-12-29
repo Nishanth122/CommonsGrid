@@ -359,3 +359,91 @@ export const verifyAdminClaims = onRequest(
     }
   }
 );
+
+/**
+ * Backend Admin Management Endpoint (/api/admin/manage-role)
+ * Strictly requires a verified Firebase Auth Custom Claim `admin === true` caller.
+ * Allows existing Admins to grant or revoke Admin Custom Claims on other users by email.
+ */
+export const manageAdminRole = onRequest(
+  {
+    cors: true,
+    memory: '128MiB',
+    timeoutSeconds: 20,
+  },
+  async (req, res) => {
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('X-Frame-Options', 'DENY');
+    res.set('Cache-Control', 'no-store');
+    res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).send('');
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      res.status(405).json({ ok: false, error: 'Method not allowed' });
+      return;
+    }
+
+    const authHeader = String(req.headers.authorization || '');
+    if (!authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ ok: false, error: 'Missing Bearer token' });
+      return;
+    }
+
+    try {
+      const caller = await admin.auth().verifyIdToken(authHeader.slice(7).trim(), true);
+      if (caller.admin !== true) {
+        res.status(403).json({ ok: false, error: 'Forbidden: verified Admin Custom Claim required' });
+        return;
+      }
+
+      const targetEmail = String(req.body?.email || '').trim().toLowerCase();
+      const action = String(req.body?.action || '').trim();
+      if (!targetEmail || !targetEmail.includes('@') || !['grant', 'revoke'].includes(action)) {
+        res.status(400).json({ ok: false, error: 'Provide valid email and action (grant | revoke)' });
+        return;
+      }
+
+      const targetUser = await admin.auth().getUserByEmail(targetEmail);
+      if (action === 'revoke' && targetUser.uid === caller.uid) {
+        res.status(400).json({ ok: false, error: 'You cannot revoke your own active Admin role.' });
+        return;
+      }
+
+      const nextIsAdmin = action === 'grant';
+      await admin.auth().setCustomUserClaims(targetUser.uid, { admin: nextIsAdmin });
+      await admin.auth().revokeRefreshTokens(targetUser.uid);
+
+      await admin
+        .firestore()
+        .collection('users')
+        .doc(targetUser.uid)
+        .set(
+          {
+            uid: targetUser.uid,
+            email: targetUser.email || targetEmail,
+            displayName: targetUser.displayName || targetEmail.split('@')[0],
+            role: nextIsAdmin ? 'admin' : 'resident',
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+
+      res.status(200).json({
+        ok: true,
+        uid: targetUser.uid,
+        email: targetUser.email || targetEmail,
+        admin: nextIsAdmin,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to update admin role',
+      });
+    }
+  }
+);
