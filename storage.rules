@@ -1,0 +1,31 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    // Condition check-in/out photos: owner-only upload, strictly JPEG/PNG/WebP under 5 MB
+    match /conditionPhotos/{userId}/{bookingId}/{fileName} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+
+      allow write: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)')
+        && fileName.size() <= 128;
+    }
+
+    // DENY-BY-DEFAULT CATCH-ALL
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

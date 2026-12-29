@@ -1,0 +1,204 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions — Strict Backend RBAC & Validation
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Strict Admin check ONLY via verified Firebase Auth Custom Claims.
+    // Never trusts client-side checks or editable Firestore user profile fields.
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    function validString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function validCoord(lat, lng) {
+      return lat is number && lng is number
+        && lat >= -90 && lat <= 90
+        && lng >= -180 && lng <= 180;
+    }
+
+    // =========================================================================
+    // 1. Users Collection (Normal Mode RBAC — users cannot escalate own role)
+    // =========================================================================
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'volunteerStatus', 'neighborhood', 'createdAt'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && validString(request.resource.data.displayName, 1, 80)
+        // Users can only self-register as resident or pending volunteer — never admin
+        && request.resource.data.role in ['resident', 'volunteer']
+        && (
+          request.resource.data.role == 'resident' ||
+          request.resource.data.volunteerStatus == 'pending'
+        );
+
+      // Users can update non-privilege fields only; role & volunteerStatus locked to Admin
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.volunteerStatus == resource.data.volunteerStatus
+        && validString(request.resource.data.displayName, 1, 80)
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // 2. Library of Things Inventory (Strict Ownership Checks in Normal Mode)
+    // =========================================================================
+    match /libraryItems/{itemId} {
+      allow read: if true;
+
+      allow create: if (isAdmin() || (isSignedIn() && request.resource.data.ownerId == request.auth.uid))
+        && request.resource.data.keys().hasAll([
+          'id', 'name', 'category', 'crisisCategory', 'description',
+          'ownerId', 'ownerName', 'neighborhood', 'depositAmount', 'status', 'lat', 'lng'
+        ])
+        && validString(request.resource.data.name, 2, 120)
+        && validString(request.resource.data.description, 2, 500)
+        && validString(request.resource.data.neighborhood, 2, 100)
+        && request.resource.data.depositAmount is number
+        && request.resource.data.depositAmount >= 0
+        && request.resource.data.depositAmount <= 100000
+        && request.resource.data.status in ['available', 'borrowed', 'maintenance']
+        && validCoord(request.resource.data.lat, request.resource.data.lng);
+
+      // Only the item owner or Admin can edit or delete a listing
+      allow update: if (isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid))
+        && request.resource.data.ownerId == resource.data.ownerId
+        && validString(request.resource.data.name, 2, 120)
+        && validString(request.resource.data.description, 2, 500)
+        && request.resource.data.status in ['available', 'borrowed', 'maintenance'];
+
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+    }
+
+    // =========================================================================
+    // 3. Bookings & Condition Photo Logs (Strict Ownership Checks)
+    // =========================================================================
+    match /bookings/{bookingId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'id', 'itemId', 'itemName', 'ownerId', 'userId', 'userName',
+          'startDate', 'endDate', 'pickupWindow', 'purpose',
+          'depositAmount', 'depositStatus', 'status', 'conditionLogs',
+          'reminderSent', 'createdAt'
+        ])
+        && validString(request.resource.data.itemName, 2, 120)
+        && validString(request.resource.data.purpose, 1, 240)
+        && request.resource.data.depositStatus == 'held'
+        && request.resource.data.status in ['active', 'reserved'];
+
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.depositAmount == resource.data.depositAmount
+        && request.resource.data.status in ['active', 'reserved', 'returned']
+      );
+
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+    }
+
+    // =========================================================================
+    // 4. Crisis Grid Pins (Adaptive Lightweight Security — Zero Login Barrier,
+    //    Strict Field Validation, Max Length Limits, Admin-only Deletion)
+    // =========================================================================
+    match /crisisPins/{pinId} {
+      allow read: if true;
+
+      allow create: if request.resource.data.keys().hasOnly([
+          'id', 'type', 'category', 'title', 'description', 'urgency',
+          'lat', 'lng', 'authorName', 'contactNote', 'status',
+          'source', 'libraryItemId', 'createdAt', 'synced', 'deviceId'
+        ])
+        && request.resource.data.type in ['have', 'need']
+        && request.resource.data.category in ['Power', 'Water', 'Medical', 'Shelter', 'Tools']
+        && request.resource.data.urgency in ['critical', 'high', 'standard']
+        && request.resource.data.status == 'open'
+        && validString(request.resource.data.title, 3, 100)
+        && validString(request.resource.data.description, 1, 280)
+        && validString(request.resource.data.authorName, 1, 60)
+        && (!('contactNote' in request.resource.data) || validString(request.resource.data.contactNote, 0, 100))
+        && validCoord(request.resource.data.lat, request.resource.data.lng);
+
+      // In Crisis Mode, volunteers can only transition status/claimedBy/claimedAt — cannot alter title/coords/type
+      allow update: if isAdmin() || (
+        request.resource.data.type == resource.data.type
+        && request.resource.data.title == resource.data.title
+        && request.resource.data.description == resource.data.description
+        && request.resource.data.lat == resource.data.lat
+        && request.resource.data.lng == resource.data.lng
+        && request.resource.data.status in ['claimed', 'fulfilled']
+        && (!('claimedBy' in request.resource.data) || validString(request.resource.data.claimedBy, 1, 60))
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // 5. Admin Disaster Zones & Simulated Government Alerts (Admin Claims ONLY)
+    // =========================================================================
+    match /disasterZones/{zoneId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /simulatedAlerts/{alertId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // =========================================================================
+    // 6. Bluetooth Mesh Auto-Sync Queue (Strict Packet Size & Hop TTL Limits)
+    // =========================================================================
+    match /meshMessages/{msgId} {
+      allow read: if true;
+
+      allow create: if request.resource.data.keys().hasOnly([
+          'msgId', 'kind', 'senderName', 'body', 'category', 'urgency',
+          'lat', 'lng', 'targetPinId', 'hopCount', 'maxHops',
+          'createdAt', 'syncedToCloud', 'originDeviceId', 'integrityTag'
+        ])
+        && request.resource.data.msgId == msgId
+        && request.resource.data.kind in ['chat', 'pin_have', 'pin_need', 'volunteer_claim']
+        && validString(request.resource.data.senderName, 1, 60)
+        && validString(request.resource.data.body, 1, 180)
+        && request.resource.data.hopCount is int
+        && request.resource.data.hopCount >= 0
+        && request.resource.data.hopCount <= 5
+        && request.resource.data.maxHops is int
+        && request.resource.data.maxHops >= 1
+        && request.resource.data.maxHops <= 5;
+
+      allow update, delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // DENY-BY-DEFAULT CATCH-ALL
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

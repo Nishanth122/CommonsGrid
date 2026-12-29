@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+functions/node_modules/
+
+# Environment & Secret Keys (NEVER commit API keys or service accounts)
+.env
+.env.local
+.env.*.local
+!.env.example
+*service-account*.json
+*firebase-adminsdk*.json
+google-services.json
+
+# Web & Cloud Functions Build Outputs
+dist/
+build/
+functions/lib/
+
+# Android Keystores, Signing & Build Artifacts
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
+android/local.properties
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+
+# Firebase & Logs
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

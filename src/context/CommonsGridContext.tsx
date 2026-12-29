@@ -1,0 +1,1461 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  updateProfile,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import type {
+  AppMode,
+  Booking,
+  ConditionLog,
+  CrisisPin,
+  DisasterType,
+  DisasterZone,
+  GovtDisasterAlert,
+  LibraryItem,
+  NetworkQuality,
+  NetworkSimulationMode,
+  OfflineMapMeta,
+  PlatformPermissionsState,
+  UserProfile,
+  UserRole,
+} from '../types';
+import {
+  createMockSachetAlert,
+  DEFAULT_CENTER,
+  INITIAL_BOOKINGS,
+  INITIAL_CRISIS_PINS,
+  INITIAL_LIBRARY_ITEMS,
+  INITIAL_VOLUNTEERS,
+} from '../data/seedData';
+import {
+  auth,
+  db,
+  isFirebaseConfigured,
+} from '../services/firebase';
+import {
+  dispatchSystemNotification,
+  fetchLiveGovtAlerts,
+  type GovtAlertFeedResponse,
+} from '../services/govtAlerts';
+import {
+  clearCachedMapTiles,
+  downloadNeighborhoodTiles,
+  getCachedMapSummary,
+  type TileDownloadProgress,
+} from '../services/offlineTiles';
+import {
+  checkAllPlatformPermissions,
+  isNativeMobileApp,
+  requestLocationPermission,
+} from '../services/permissions';
+import { bluetoothMeshEngine } from '../services/bluetoothMesh';
+import {
+  clearMeshMessages,
+  getOfflinePins,
+  saveOfflinePin,
+} from '../services/indexedDb';
+import { haversineDistanceKm } from '../utils/geo';
+import {
+  checkActionCooldown,
+  FIELD_LIMITS,
+  resetActionCooldowns,
+  sanitizeText,
+} from '../utils/security';
+
+const STORAGE_KEY = 'commonsgrid_demo_state_v1';
+
+interface PersistedState {
+  libraryItems: LibraryItem[];
+  bookings: Booking[];
+  crisisPins: CrisisPin[];
+  volunteers: UserProfile[];
+  disasterZone: DisasterZone | null;
+  simulatedAlert: GovtDisasterAlert | null;
+  networkSimMode: NetworkSimulationMode;
+}
+
+function loadLocalState(): PersistedState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      return {
+        libraryItems: parsed.libraryItems?.length ? parsed.libraryItems : INITIAL_LIBRARY_ITEMS,
+        bookings: parsed.bookings ?? INITIAL_BOOKINGS,
+        crisisPins: parsed.crisisPins?.length ? parsed.crisisPins : INITIAL_CRISIS_PINS,
+        volunteers: parsed.volunteers?.length ? parsed.volunteers : INITIAL_VOLUNTEERS,
+        disasterZone: parsed.disasterZone ?? null,
+        simulatedAlert: parsed.simulatedAlert ?? null,
+        networkSimMode: parsed.networkSimMode ?? 'real',
+      };
+    }
+  } catch {
+    // Ignore storage parse failures
+  }
+  return {
+    libraryItems: INITIAL_LIBRARY_ITEMS,
+    bookings: INITIAL_BOOKINGS,
+    crisisPins: INITIAL_CRISIS_PINS,
+    volunteers: INITIAL_VOLUNTEERS,
+    disasterZone: null,
+    simulatedAlert: null,
+    networkSimMode: 'real',
+  };
+}
+
+interface CommonsGridContextValue {
+  // Mode & Network
+  mode: AppMode;
+  manualModeOverride: AppMode | null;
+  setModeManually: (next: AppMode) => void;
+  networkQuality: NetworkQuality;
+  realNetworkQuality: NetworkQuality;
+  networkLatencyMs: number | null;
+  networkSimMode: NetworkSimulationMode;
+  setNetworkSimMode: (sim: NetworkSimulationMode) => void;
+  showPatchyBanner: boolean;
+  dismissPatchyBanner: () => void;
+
+  // Platform & Permissions
+  isNativeApp: boolean;
+  permissions: PlatformPermissionsState;
+  refreshPermissions: () => Promise<void>;
+  showPermissionsModal: boolean;
+  setShowPermissionsModal: (open: boolean) => void;
+
+  // Location
+  userLocation: { lat: number; lng: number; district: string; isLiveGps: boolean };
+  locateUser: () => Promise<void>;
+
+  // Auth & Volunteer Crisis Access
+  currentUser: UserProfile | null;
+  authLoading: boolean;
+  isAdmin: boolean;
+  crisisVolunteerActive: boolean;
+  activateCrisisVolunteer: () => void;
+  deactivateCrisisVolunteer: () => void;
+  signInEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signUpEmail: (
+    email: string,
+    password: string,
+    displayName: string,
+    role: Exclude<UserRole, 'admin'>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  signInGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  signInDemoAccount: (role: UserRole) => void;
+  signOutUser: () => Promise<void>;
+
+  // Library of Things
+  libraryItems: LibraryItem[];
+  bookings: Booking[];
+  createBooking: (
+    item: LibraryItem,
+    data: { startDate: string; endDate: string; pickupWindow: string; purpose: string }
+  ) => Promise<Booking>;
+  addConditionLog: (bookingId: string, log: Omit<ConditionLog, 'id' | 'timestamp'>) => void;
+  returnBooking: (bookingId: string) => void;
+  addLibraryItem: (item: Omit<LibraryItem, 'id' | 'bookedDates'>) => void;
+  updateLibraryItemStatus: (itemId: string, status: LibraryItem['status']) => void;
+  deleteLibraryItem: (itemId: string) => void;
+  convertLibraryItemToCrisisPin: (itemId: string) => void;
+
+  // Crisis Grid Pins (merged with auto-converted available Library items in Crisis Mode)
+  rawCrisisPins: CrisisPin[];
+  effectiveCrisisPins: CrisisPin[];
+  addCrisisPin: (
+    pin: Omit<CrisisPin, 'id' | 'createdAt' | 'status' | 'synced'>
+  ) => Promise<CrisisPin>;
+  claimCrisisPin: (pinId: string, volunteerName: string) => void;
+  fulfillCrisisPin: (pinId: string) => void;
+
+  // Alerts & Disaster Zones
+  disasterZone: DisasterZone | null;
+  triggerDisasterZone: (zone: Omit<DisasterZone, 'id' | 'triggeredAt' | 'triggeredBy'>) => void;
+  deactivateDisasterZone: () => void;
+  govtAlerts: GovtDisasterAlert[];
+  govtFeedMeta: GovtAlertFeedResponse | null;
+  activeWarningAlert: GovtDisasterAlert | null;
+  dismissWarningAlert: () => void;
+  refreshGovtAlerts: () => Promise<void>;
+  simulateGovtAlert: () => void;
+  clearSimulatedAlert: () => void;
+
+  // Volunteers Management (Admin)
+  volunteers: UserProfile[];
+  setVolunteerStatus: (uid: string, status: 'approved' | 'revoked' | 'pending') => void;
+
+  // Offline Map Caching
+  offlineMapMeta: OfflineMapMeta | null;
+  tileDownloadProgress: TileDownloadProgress | null;
+  isDownloadingMap: boolean;
+  startDownloadOfflineMap: () => Promise<void>;
+  clearOfflineMap: () => Promise<void>;
+
+  // Demo Reset & Toast
+  resetDemoState: () => Promise<void>;
+  toastMessage: string | null;
+  showToast: (msg: string) => void;
+}
+
+const CommonsGridContext = createContext<CommonsGridContextValue | null>(null);
+
+export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initial = useMemo(() => loadLocalState(), []);
+
+  const [libraryItems, setLibraryItems] = useState<LibraryItem[]>(initial.libraryItems);
+  const [bookings, setBookings] = useState<Booking[]>(initial.bookings);
+  const [rawCrisisPins, setRawCrisisPins] = useState<CrisisPin[]>(initial.crisisPins);
+  const [volunteers, setVolunteers] = useState<UserProfile[]>(initial.volunteers);
+  const [disasterZone, setDisasterZone] = useState<DisasterZone | null>(initial.disasterZone);
+  const [simulatedAlert, setSimulatedAlert] = useState<GovtDisasterAlert | null>(
+    initial.simulatedAlert
+  );
+  const [networkSimMode, setNetworkSimModeState] = useState<NetworkSimulationMode>(
+    initial.networkSimMode
+  );
+
+  // Mode & Network detection
+  const [realNetworkQuality, setRealNetworkQuality] = useState<NetworkQuality>(() =>
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'online'
+  );
+  const [networkLatencyMs, setNetworkLatencyMs] = useState<number | null>(null);
+  const [manualModeOverride, setManualModeOverride] = useState<AppMode | null>(null);
+  const [patchyDismissed, setPatchyDismissed] = useState(false);
+
+  // User Location
+  const [userLocation, setUserLocation] = useState({
+    lat: DEFAULT_CENTER.lat,
+    lng: DEFAULT_CENTER.lng,
+    district: DEFAULT_CENTER.district,
+    isLiveGps: false,
+  });
+
+  // Auth & Crisis Volunteer
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
+    try {
+      const saved = localStorage.getItem('commonsgrid_demo_user');
+      return saved ? (JSON.parse(saved) as UserProfile) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
+  const [crisisVolunteerActive, setCrisisVolunteerActive] = useState(false);
+
+  // Permissions
+  const isNativeApp = useMemo(() => isNativeMobileApp(), []);
+  const [permissions, setPermissions] = useState<PlatformPermissionsState>({
+    location: 'prompt',
+    camera: 'prompt',
+    notifications: 'prompt',
+    persistentStorage: 'prompt',
+    ...(isNativeApp ? { bluetooth: 'prompt' } : {}),
+  });
+  const [showPermissionsModal, setShowPermissionsModal] = useState(false);
+
+  // Govt alerts
+  const [liveGovtAlerts, setLiveGovtAlerts] = useState<GovtDisasterAlert[]>([]);
+  const [govtFeedMeta, setGovtFeedMeta] = useState<GovtAlertFeedResponse | null>(null);
+  const [dismissedAlertId, setDismissedAlertId] = useState<string | null>(null);
+
+  // Offline Map Caching
+  const [offlineMapMeta, setOfflineMapMeta] = useState<OfflineMapMeta | null>(null);
+  const [tileDownloadProgress, setTileDownloadProgress] = useState<TileDownloadProgress | null>(
+    null
+  );
+  const [isDownloadingMap, setIsDownloadingMap] = useState(false);
+
+  // Toast notifications
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimer = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToastMessage(null), 4200);
+  }, []);
+
+  // Effective Network Quality
+  const networkQuality: NetworkQuality =
+    networkSimMode === 'real' ? realNetworkQuality : networkSimMode;
+
+  // Is user inside an active Admin Disaster Zone?
+  const isUserInsideDisasterZone = useMemo(() => {
+    if (!disasterZone || !disasterZone.active) return false;
+    const dist = haversineDistanceKm(
+      userLocation.lat,
+      userLocation.lng,
+      disasterZone.lat,
+      disasterZone.lng
+    );
+    return dist <= disasterZone.radiusKm;
+  }, [disasterZone, userLocation]);
+
+  // Combined government alerts (Simulated Admin SACHET + Live SACHET/GDACS)
+  const govtAlerts = useMemo(() => {
+    const list: GovtDisasterAlert[] = [];
+    if (simulatedAlert) list.push(simulatedAlert);
+    return [...list, ...liveGovtAlerts];
+  }, [simulatedAlert, liveGovtAlerts]);
+
+  // Active early-warning alert matching user's location or Admin zone
+  const activeWarningAlert = useMemo<GovtDisasterAlert | null>(() => {
+    if (disasterZone?.active && isUserInsideDisasterZone) {
+      const zoneAlert: GovtDisasterAlert = {
+        id: disasterZone.id,
+        source: 'ADMIN_SIMULATED',
+        title: `🚨 ${disasterZone.type.toUpperCase()} ALERT: ${disasterZone.title}`,
+        description: disasterZone.message,
+        eventType: disasterZone.type,
+        severity: 'Extreme',
+        areaDesc: `${disasterZone.radiusKm} km active alert zone`,
+        lat: disasterZone.lat,
+        lng: disasterZone.lng,
+        radiusKm: disasterZone.radiusKm,
+        onset: disasterZone.triggeredAt,
+        expires: new Date(Date.now() + 12 * 3600000).toISOString(),
+        publishedAt: disasterZone.triggeredAt,
+        instruction: `${disasterZone.etaText} — Download Offline Map & Prepare for Crisis Mode.`,
+        isNearUser: true,
+      };
+      if (dismissedAlertId !== zoneAlert.id) return zoneAlert;
+    }
+
+    const nearGovt = govtAlerts.find((a) => a.isNearUser && a.id !== dismissedAlertId);
+    return nearGovt || null;
+  }, [disasterZone, isUserInsideDisasterZone, govtAlerts, dismissedAlertId]);
+
+  // Computed App Mode (Requirement 1):
+  // - Offline -> Always automatically Crisis Mode
+  // - Strong network -> Normal Mode unless manual override OR active disaster alert for user area
+  // - Patchy -> Shows banner prompting one-tap switch to Crisis Mode (unless already in Crisis Mode)
+  const mode: AppMode = useMemo(() => {
+    if (networkQuality === 'offline') return 'crisis';
+    if (manualModeOverride) return manualModeOverride;
+    if (disasterZone?.active && isUserInsideDisasterZone) return 'crisis';
+    return 'normal';
+  }, [networkQuality, manualModeOverride, disasterZone, isUserInsideDisasterZone]);
+
+  const showPatchyBanner = networkQuality === 'patchy' && mode === 'normal' && !patchyDismissed;
+
+  // Enforce strict rule: Crisis one-tap volunteer mode is disabled when returning to Normal Mode
+  useEffect(() => {
+    if (mode === 'normal' && crisisVolunteerActive) {
+      setCrisisVolunteerActive(false);
+    }
+  }, [mode, crisisVolunteerActive]);
+
+  // Reset patchy banner dismissal when network recovers
+  useEffect(() => {
+    if (networkQuality !== 'patchy') {
+      setPatchyDismissed(false);
+    }
+  }, [networkQuality]);
+
+  // Persist minimized non-PII state locally & broadcast across browser tabs for live demos
+  useEffect(() => {
+    const minimizedVolunteers = volunteers.map((v) => ({
+      uid: v.uid,
+      email: '',
+      displayName: v.displayName,
+      role: v.role,
+      volunteerStatus: v.volunteerStatus,
+      neighborhood: v.neighborhood,
+      lat: v.lat,
+      lng: v.lng,
+      createdAt: v.createdAt,
+    }));
+    const payload: PersistedState = {
+      libraryItems,
+      bookings,
+      crisisPins: rawCrisisPins,
+      volunteers: minimizedVolunteers,
+      disasterZone,
+      simulatedAlert,
+      networkSimMode,
+    };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Storage quota fallback
+    }
+  }, [
+    libraryItems,
+    bookings,
+    rawCrisisPins,
+    volunteers,
+    disasterZone,
+    simulatedAlert,
+    networkSimMode,
+  ]);
+
+  // Sync changes from other open tabs (e.g., presenter flipping switches in /admin in Tab 2!)
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as PersistedState;
+          setLibraryItems(parsed.libraryItems);
+          setBookings(parsed.bookings);
+          setRawCrisisPins(parsed.crisisPins);
+          setVolunteers(parsed.volunteers);
+          setDisasterZone(parsed.disasterZone);
+          setSimulatedAlert(parsed.simulatedAlert);
+          setNetworkSimModeState(parsed.networkSimMode);
+        } catch {
+          // Ignore malformed event
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // Load cached offline map summary + offline IndexedDB pins on mount
+  useEffect(() => {
+    getCachedMapSummary().then((meta) => {
+      if (meta) setOfflineMapMeta(meta);
+    });
+    getOfflinePins().then((offlinePins) => {
+      if (offlinePins.length > 0) {
+        setRawCrisisPins((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          const merged = [...offlinePins.filter((p) => !existingIds.has(p.id)), ...prev];
+          return merged;
+        });
+      }
+    });
+  }, []);
+
+  // Continuous real network monitoring (navigator.onLine + Network Information API + latency ping)
+  useEffect(() => {
+    let active = true;
+
+    const evaluateNetwork = async () => {
+      if (!navigator.onLine) {
+        if (active) {
+          setRealNetworkQuality('offline');
+          setNetworkLatencyMs(null);
+        }
+        return;
+      }
+
+      const conn = (
+        navigator as Navigator & {
+          connection?: { effectiveType?: string; rtt?: number; downlink?: number; addEventListener?: (t: string, cb: () => void) => void; removeEventListener?: (t: string, cb: () => void) => void };
+        }
+      ).connection;
+
+      const connLooksSlow =
+        Boolean(conn) &&
+        (conn?.effectiveType === 'slow-2g' ||
+          conn?.effectiveType === '2g' ||
+          (typeof conn?.rtt === 'number' && conn.rtt > 650) ||
+          (typeof conn?.downlink === 'number' && conn.downlink > 0 && conn.downlink < 1.0));
+
+      const start = performance.now();
+      try {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 3500);
+        const res = await fetch(`/ping.json?t=${Date.now()}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        window.clearTimeout(timer);
+        const rtt = Math.round(performance.now() - start);
+        if (!active) return;
+
+        setNetworkLatencyMs(rtt);
+        if (!res.ok) {
+          setRealNetworkQuality('patchy');
+        } else if (connLooksSlow || rtt > 900) {
+          setRealNetworkQuality('patchy');
+        } else {
+          setRealNetworkQuality('online');
+        }
+      } catch {
+        if (!active) return;
+        setNetworkLatencyMs(null);
+        setRealNetworkQuality(navigator.onLine ? 'patchy' : 'offline');
+      }
+    };
+
+    evaluateNetwork();
+    const interval = window.setInterval(evaluateNetwork, 15000);
+    window.addEventListener('online', evaluateNetwork);
+    window.addEventListener('offline', evaluateNetwork);
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener('online', evaluateNetwork);
+      window.removeEventListener('offline', evaluateNetwork);
+    };
+  }, []);
+
+  // Firebase Auth listener + Firestore realtime sync when Firebase is configured
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth || !db) {
+      setAuthLoading(false);
+      return;
+    }
+
+    const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser || fbUser.isAnonymous) {
+        setCurrentUser(null);
+        setAuthLoading(false);
+        return;
+      }
+
+      // Strict Admin RBAC: ONLY verified Firebase Auth Custom Claim `token.admin === true`
+      // Never trusts client-editable Firestore user profile fields or frontend email lists.
+      let hasAdminClaim = false;
+      try {
+        const tokenResult = await fbUser.getIdTokenResult();
+        hasAdminClaim = tokenResult.claims?.admin === true;
+      } catch {
+        hasAdminClaim = false;
+      }
+
+      const email = (fbUser.email || '').toLowerCase();
+      const userRef = doc(db!, 'users', fbUser.uid);
+      try {
+        const snap = await getDoc(userRef);
+        if (snap.exists()) {
+          const data = snap.data() as UserProfile;
+          const safeRole: UserRole = hasAdminClaim
+            ? 'admin'
+            : data.role === 'volunteer'
+            ? 'volunteer'
+            : 'resident';
+          setCurrentUser({ ...data, uid: fbUser.uid, role: safeRole });
+        } else {
+          const role: UserRole = hasAdminClaim ? 'admin' : 'resident';
+          const profile: UserProfile = {
+            uid: fbUser.uid,
+            email,
+            displayName: sanitizeText(fbUser.displayName || 'Neighbor', FIELD_LIMITS.AUTHOR_NAME),
+            role,
+            createdAt: new Date().toISOString(),
+          };
+          await setDoc(userRef, profile);
+          setCurrentUser(profile);
+        }
+      } catch {
+        const role: UserRole = hasAdminClaim ? 'admin' : 'resident';
+        setCurrentUser({
+          uid: fbUser.uid,
+          email,
+          displayName: sanitizeText(fbUser.displayName || 'Neighbor', FIELD_LIMITS.AUTHOR_NAME),
+          role,
+          createdAt: new Date().toISOString(),
+        });
+      } finally {
+        setAuthLoading(false);
+      }
+    });
+
+    const unsubPins = onSnapshot(
+      collection(db, 'crisisPins'),
+      (snap) => {
+        if (!snap.empty) {
+          const pins = snap.docs.map((d) => ({ ...(d.data() as CrisisPin), id: d.id, synced: true }));
+          setRawCrisisPins(pins);
+        }
+      },
+      () => {
+        // Offline / rules fallback uses local state
+      }
+    );
+
+    const unsubZone = onSnapshot(
+      doc(db, 'disasterZones', 'active'),
+      (snap) => {
+        if (snap.exists()) {
+          setDisasterZone(snap.data() as DisasterZone);
+        }
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubAuth();
+      unsubPins();
+      unsubZone();
+    };
+  }, []);
+
+  // Permissions check on mount
+  const refreshPermissions = useCallback(async () => {
+    const state = await checkAllPlatformPermissions();
+    setPermissions(state);
+  }, []);
+
+  useEffect(() => {
+    refreshPermissions();
+  }, [refreshPermissions]);
+
+  // Locate user GPS
+  const locateUser = useCallback(async () => {
+    const res = await requestLocationPermission();
+    await refreshPermissions();
+    if (res.coords) {
+      setUserLocation((prev) => ({
+        ...prev,
+        lat: res.coords!.lat,
+        lng: res.coords!.lng,
+        isLiveGps: true,
+      }));
+      showToast('GPS location updated');
+    } else if (res.status === 'denied') {
+      showToast('Location permission denied — using neighborhood default center');
+    }
+  }, [refreshPermissions, showToast]);
+
+  // Fetch live government alerts (NDMA SACHET + GDACS)
+  const refreshGovtAlerts = useCallback(async () => {
+    if (networkQuality === 'offline') return;
+    const res = await fetchLiveGovtAlerts(
+      userLocation.lat,
+      userLocation.lng,
+      userLocation.district
+    );
+    setGovtFeedMeta(res);
+    if (res.alerts.length > 0) {
+      setLiveGovtAlerts(res.alerts);
+      const urgentNear = res.alerts.find((a) => a.isNearUser);
+      if (urgentNear) {
+        dispatchSystemNotification(
+          `⚠️ ${urgentNear.eventType} Early Warning`,
+          `${urgentNear.title} — Download Offline Map & Prepare for Crisis Mode.`
+        );
+      }
+    }
+  }, [networkQuality, userLocation.lat, userLocation.lng, userLocation.district]);
+
+  useEffect(() => {
+    refreshGovtAlerts();
+    const timer = window.setInterval(refreshGovtAlerts, 3 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [refreshGovtAlerts]);
+
+  // Auto-sync Bluetooth Mesh IndexedDB queue to Firestore when regaining online connectivity
+  useEffect(() => {
+    if (networkQuality !== 'online') return;
+    bluetoothMeshEngine
+      .syncUnsyncedToCloud(async (msg) => {
+        if (isFirebaseConfigured && db) {
+          await setDoc(doc(db, 'meshMessages', msg.msgId), {
+            ...msg,
+            syncedToCloud: true,
+          });
+        }
+        // Convert relayed mesh pin updates into Crisis Grid pins
+        if ((msg.kind === 'pin_have' || msg.kind === 'pin_need') && msg.lat && msg.lng) {
+          const pin: CrisisPin = {
+            id: `mesh-pin-${msg.msgId}`,
+            type: msg.kind === 'pin_have' ? 'have' : 'need',
+            category: msg.category || 'Tools',
+            title: msg.body.slice(0, 80),
+            description: `Relayed via Bluetooth Mesh (${msg.hopCount} hops) from ${msg.senderName}`,
+            urgency: msg.urgency || 'high',
+            lat: msg.lat,
+            lng: msg.lng,
+            authorName: msg.senderName,
+            status: 'open',
+            source: 'bluetooth_mesh',
+            createdAt: msg.createdAt,
+            synced: true,
+          };
+          setRawCrisisPins((prev) =>
+            prev.some((p) => p.id === pin.id) ? prev : [pin, ...prev]
+          );
+        }
+      })
+      .then((count) => {
+        if (count > 0) {
+          showToast(`Auto-synced ${count} Bluetooth Mesh packet${count > 1 ? 's' : ''} to cloud`);
+        }
+      });
+  }, [networkQuality, showToast]);
+
+  // Automated Return Reminders for active Library bookings due within 24 hrs
+  useEffect(() => {
+    if (mode !== 'normal') return;
+    const now = Date.now();
+    const dueSoon = bookings.filter((b) => {
+      if (b.status !== 'active' || b.reminderSent) return false;
+      const dueMs = Date.parse(`${b.endDate}T23:59:59`);
+      return dueMs - now <= 36 * 3600 * 1000;
+    });
+    if (dueSoon.length > 0) {
+      const first = dueSoon[0];
+      dispatchSystemNotification(
+        'CommonsGrid Return Reminder',
+        `${first.itemName} is due back on ${first.endDate}. Please log your check-in condition photo to release your ₹${first.depositAmount} deposit.`
+      );
+      setBookings((prev) =>
+        prev.map((b) => (b.id === first.id ? { ...b, reminderSent: true } : b))
+      );
+    }
+  }, [mode, bookings]);
+
+  // Mode controls
+  const setModeManually = useCallback(
+    (next: AppMode) => {
+      if (networkQuality === 'offline' && next === 'normal') {
+        showToast('Device is offline — staying in lightweight Crisis Mode until signal returns.');
+        return;
+      }
+      setManualModeOverride(next);
+      showToast(
+        next === 'crisis'
+          ? 'Switched to Crisis Mode — Emergency Grid & Library supply pins active'
+          : 'Switched to Normal Mode — Neighborhood Library of Things'
+      );
+    },
+    [networkQuality, showToast]
+  );
+
+  const setNetworkSimMode = useCallback(
+    (sim: NetworkSimulationMode) => {
+      setNetworkSimModeState(sim);
+      if (sim === 'offline') {
+        showToast('Simulated OFFLINE — Auto-switched to Crisis Mode');
+      } else if (sim === 'patchy') {
+        setPatchyDismissed(false);
+        showToast('Simulated PATCHY network — Warning banner active');
+      } else if (sim === 'online') {
+        setManualModeOverride(null);
+        showToast('Simulated STRONG ONLINE network');
+      } else {
+        showToast('Network monitor returned to live device connection');
+      }
+    },
+    [showToast]
+  );
+
+  // Silent background Firebase Anonymous Auth in Crisis Mode when online (never blocks offline/patchy users)
+  useEffect(() => {
+    if (mode !== 'crisis' || networkQuality !== 'online' || !isFirebaseConfigured || !auth) return;
+    if (!auth.currentUser) {
+      signInAnonymously(auth).catch(() => {
+        // Non-fatal: Crisis Mode stays 100% functional without anonymous auth
+      });
+    }
+  }, [mode, networkQuality]);
+
+  // Auth actions
+  const signInEmail = useCallback(async (email: string, password: string) => {
+    if (!isFirebaseConfigured || !auth) {
+      const normalized = email.trim().toLowerCase();
+      const isDemoAdmin = normalized.includes('admin');
+      // Minimize stored PII in demo localStorage (do not persist raw email/passwords)
+      const user: UserProfile = {
+        uid: `demo-${Date.now()}`,
+        email: '',
+        displayName: isDemoAdmin
+          ? 'CommonsGrid Admin (Demo)'
+          : sanitizeText(normalized.split('@')[0] || 'Neighbor', FIELD_LIMITS.AUTHOR_NAME),
+        role: isDemoAdmin ? 'admin' : 'resident',
+        createdAt: new Date().toISOString(),
+      };
+      setCurrentUser(user);
+      localStorage.setItem('commonsgrid_demo_user', JSON.stringify(user));
+      return { ok: true };
+    }
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Sign-in failed' };
+    }
+  }, []);
+
+  const signUpEmail = useCallback(
+    async (
+      email: string,
+      password: string,
+      displayName: string,
+      role: Exclude<UserRole, 'admin'>
+    ) => {
+      if (!isFirebaseConfigured || !auth || !db) {
+        const user: UserProfile = {
+          uid: `demo-${Date.now()}`,
+          email: email.trim().toLowerCase(),
+          displayName: displayName.trim() || 'Neighbor',
+          role,
+          volunteerStatus: role === 'volunteer' ? 'pending' : undefined,
+          createdAt: new Date().toISOString(),
+        };
+        setCurrentUser(user);
+        localStorage.setItem('commonsgrid_demo_user', JSON.stringify(user));
+        if (role === 'volunteer') {
+          setVolunteers((prev) => [user, ...prev]);
+        }
+        return { ok: true };
+      }
+
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        await updateProfile(cred.user, { displayName });
+        const profile: UserProfile = {
+          uid: cred.user.uid,
+          email: email.trim().toLowerCase(),
+          displayName,
+          role,
+          volunteerStatus: role === 'volunteer' ? 'pending' : undefined,
+          createdAt: new Date().toISOString(),
+        };
+        await setDoc(doc(db, 'users', cred.user.uid), profile);
+        setCurrentUser(profile);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Registration failed' };
+      }
+    },
+    []
+  );
+
+  const signInGoogle = useCallback(async () => {
+    if (!isFirebaseConfigured || !auth) {
+      return {
+        ok: false,
+        error: 'Configure Firebase keys in .env to enable Google Sign-In, or use Demo Sign-In below.',
+      };
+    }
+    try {
+      const provider = new GoogleAuthProvider();
+      await signInWithPopup(auth, provider);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Google Sign-In failed' };
+    }
+  }, []);
+
+  const signInDemoAccount = useCallback(
+    (role: UserRole) => {
+      // Strictly block demo privilege escalation when live Firebase backend is configured
+      if (isFirebaseConfigured && role === 'admin') {
+        showToast('Admin login requires a verified Firebase Auth Custom Claim account.');
+        return;
+      }
+      // Minimized PII: no emails or phone numbers stored in localStorage
+      const profiles: Record<UserRole, UserProfile> = {
+        resident: {
+          uid: 'demo-resident-1',
+          email: '',
+          displayName: 'Aarav Sharma',
+          role: 'resident',
+          neighborhood: 'Indiranagar',
+          createdAt: new Date().toISOString(),
+        },
+        volunteer: {
+          uid: 'vol-01',
+          email: '',
+          displayName: 'Priya Nair',
+          role: 'volunteer',
+          volunteerStatus: 'approved',
+          neighborhood: 'Indiranagar',
+          createdAt: new Date().toISOString(),
+        },
+        admin: {
+          uid: 'demo-admin-1',
+          email: '',
+          displayName: 'Project Commander (Demo)',
+          role: 'admin',
+          neighborhood: 'Central Command',
+          createdAt: new Date().toISOString(),
+        },
+      };
+      const user = profiles[role];
+      setCurrentUser(user);
+      localStorage.setItem('commonsgrid_demo_user', JSON.stringify(user));
+      showToast(`Signed in as ${user.displayName} (${role})`);
+    },
+    [showToast]
+  );
+
+  const signOutUser = useCallback(async () => {
+    if (isFirebaseConfigured && auth) {
+      await firebaseSignOut(auth);
+    }
+    setCurrentUser(null);
+    localStorage.removeItem('commonsgrid_demo_user');
+    showToast('Signed out');
+  }, [showToast]);
+
+  const activateCrisisVolunteer = useCallback(() => {
+    if (mode !== 'crisis') {
+      showToast('One-tap Volunteer Dispatch is only available in Crisis Mode.');
+      return;
+    }
+    setCrisisVolunteerActive(true);
+    showToast('Volunteer Dispatch Mode activated — shortest-path routing ready');
+  }, [mode, showToast]);
+
+  const deactivateCrisisVolunteer = useCallback(() => {
+    setCrisisVolunteerActive(false);
+  }, []);
+
+  // Library of Things operations
+  const createBooking = useCallback(
+    async (
+      item: LibraryItem,
+      data: { startDate: string; endDate: string; pickupWindow: string; purpose: string }
+    ): Promise<Booking> => {
+      const ownerUid = currentUser?.uid || 'guest';
+      const booking: Booking = {
+        id: `bk-${Date.now()}`,
+        itemId: item.id,
+        itemName: sanitizeText(item.name, FIELD_LIMITS.ITEM_NAME),
+        ownerId: ownerUid,
+        userId: ownerUid,
+        userName: sanitizeText(currentUser?.displayName || 'Neighbor', FIELD_LIMITS.AUTHOR_NAME),
+        startDate: data.startDate,
+        endDate: data.endDate,
+        pickupWindow: sanitizeText(data.pickupWindow, 40),
+        purpose: sanitizeText(data.purpose, FIELD_LIMITS.BOOKING_PURPOSE) || 'Neighborhood household use',
+        depositAmount: item.depositAmount,
+        depositStatus: 'held',
+        status: 'active',
+        conditionLogs: [],
+        createdAt: new Date().toISOString(),
+      };
+
+      // Generate booked date range
+      const dates: string[] = [];
+      const cur = new Date(`${data.startDate}T00:00:00`);
+      const end = new Date(`${data.endDate}T00:00:00`);
+      while (cur <= end && dates.length < 30) {
+        dates.push(cur.toISOString().slice(0, 10));
+        cur.setDate(cur.getDate() + 1);
+      }
+
+      setBookings((prev) => [booking, ...prev]);
+      setLibraryItems((prev) =>
+        prev.map((i) =>
+          i.id === item.id
+            ? {
+                ...i,
+                status: 'borrowed',
+                bookedDates: Array.from(new Set([...i.bookedDates, ...dates])),
+              }
+            : i
+        )
+      );
+
+      if (isFirebaseConfigured && db) {
+        setDoc(doc(db, 'bookings', booking.id), booking).catch(() => {});
+      }
+
+      showToast(`Reserved ${item.name} — ₹${item.depositAmount} refundable deposit tracked`);
+      return booking;
+    },
+    [currentUser, showToast]
+  );
+
+  const addConditionLog = useCallback(
+    (bookingId: string, log: Omit<ConditionLog, 'id' | 'timestamp'>) => {
+      const entry: ConditionLog = {
+        ...log,
+        notes: sanitizeText(log.notes, FIELD_LIMITS.CONDITION_NOTES),
+        recordedBy: sanitizeText(log.recordedBy, FIELD_LIMITS.AUTHOR_NAME),
+        id: `cl-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+      };
+      setBookings((prev) =>
+        prev.map((b) => {
+          if (b.id !== bookingId) return b;
+          const nextDepositStatus =
+            log.phase === 'check-in'
+              ? log.condition === 'Damaged'
+                ? 'pending_inspection'
+                : 'returned'
+              : b.depositStatus;
+          return {
+            ...b,
+            depositStatus: nextDepositStatus,
+            conditionLogs: [...b.conditionLogs, entry],
+          };
+        })
+      );
+      showToast(
+        log.phase === 'check-out'
+          ? 'Check-out condition photo & log saved'
+          : 'Check-in condition log saved & deposit updated'
+      );
+    },
+    [showToast]
+  );
+
+  const returnBooking = useCallback(
+    (bookingId: string) => {
+      const target = bookings.find((b) => b.id === bookingId);
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                status: 'returned',
+                depositStatus: b.depositStatus === 'pending_inspection' ? 'pending_inspection' : 'returned',
+              }
+            : b
+        )
+      );
+      if (target) {
+        setLibraryItems((prev) =>
+          prev.map((item) =>
+            item.id === target.itemId ? { ...item, status: 'available' } : item
+          )
+        );
+      }
+      showToast('Item marked returned & refundable deposit released');
+    },
+    [bookings, showToast]
+  );
+
+  const addLibraryItem = useCallback(
+    (item: Omit<LibraryItem, 'id' | 'bookedDates'>) => {
+      const created: LibraryItem = {
+        ...item,
+        name: sanitizeText(item.name, FIELD_LIMITS.ITEM_NAME),
+        description: sanitizeText(item.description, FIELD_LIMITS.ITEM_DESC),
+        neighborhood: sanitizeText(item.neighborhood, 100),
+        ownerId: item.ownerId || currentUser?.uid || 'demo-admin-1',
+        ownerName: sanitizeText(item.ownerName, FIELD_LIMITS.AUTHOR_NAME),
+        id: `lib-${Date.now()}`,
+        bookedDates: [],
+      };
+      setLibraryItems((prev) => [created, ...prev]);
+      if (isFirebaseConfigured && db) {
+        setDoc(doc(db, 'libraryItems', created.id), created).catch(() => {});
+      }
+      showToast(`Added "${created.name}" to Library of Things`);
+    },
+    [showToast]
+  );
+
+  const updateLibraryItemStatus = useCallback(
+    (itemId: string, status: LibraryItem['status']) => {
+      setLibraryItems((prev) =>
+        prev.map((i) => (i.id === itemId ? { ...i, status } : i))
+      );
+      showToast(`Updated item status to ${status}`);
+    },
+    [showToast]
+  );
+
+  const deleteLibraryItem = useCallback(
+    (itemId: string) => {
+      setLibraryItems((prev) => prev.filter((i) => i.id !== itemId));
+      showToast('Removed item from Library inventory');
+    },
+    [showToast]
+  );
+
+  const convertLibraryItemToCrisisPin = useCallback(
+    (itemId: string) => {
+      const item = libraryItems.find((i) => i.id === itemId);
+      if (!item) return;
+
+      const pin: CrisisPin = {
+        id: `admin-lib-${item.id}`,
+        type: 'have',
+        category: item.crisisCategory,
+        title: `[Library Supply] ${item.name}`,
+        description: `${item.description} Pickup at ${item.neighborhood} (${item.ownerName}).`,
+        urgency: 'high',
+        lat: item.lat,
+        lng: item.lng,
+        authorName: item.ownerName,
+        contactNote: 'Converted to emergency supply by Admin',
+        status: 'open',
+        source: 'admin_converted',
+        libraryItemId: item.id,
+        createdAt: new Date().toISOString(),
+        synced: networkQuality !== 'offline',
+      };
+
+      setLibraryItems((prev) =>
+        prev.map((i) => (i.id === itemId ? { ...i, promotedToCrisis: true } : i))
+      );
+      setRawCrisisPins((prev) => [pin, ...prev.filter((p) => p.id !== pin.id)]);
+      if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+        setDoc(doc(db, 'crisisPins', pin.id), pin).catch(() => {});
+      }
+      showToast(`Converted "${item.name}" into an active "I HAVE" Crisis Pin`);
+    },
+    [libraryItems, networkQuality, showToast]
+  );
+
+  // Crisis Pins (Requirement 8: All available Library of Things items automatically convert into "I HAVE" pins in Crisis Mode)
+  const effectiveCrisisPins = useMemo<CrisisPin[]>(() => {
+    const existingLibIds = new Set(
+      rawCrisisPins.filter((p) => p.libraryItemId).map((p) => p.libraryItemId)
+    );
+    const autoLibraryPins: CrisisPin[] = libraryItems
+      .filter((item) => item.status === 'available' && !existingLibIds.has(item.id))
+      .map((item) => ({
+        id: `auto-lib-${item.id}`,
+        type: 'have',
+        category: item.crisisCategory,
+        title: `${item.name} (Library of Things)`,
+        description: `${item.description} — Ready for zero-deposit emergency dispatch from ${item.neighborhood}.`,
+        urgency: 'standard',
+        lat: item.lat,
+        lng: item.lng,
+        authorName: item.ownerName,
+        contactNote: item.neighborhood,
+        status: 'open',
+        source: 'library_auto',
+        libraryItemId: item.id,
+        createdAt: new Date().toISOString(),
+        synced: true,
+      }));
+
+    return [...rawCrisisPins, ...autoLibraryPins];
+  }, [rawCrisisPins, libraryItems]);
+
+  const addCrisisPin = useCallback(
+    async (pinData: Omit<CrisisPin, 'id' | 'createdAt' | 'status' | 'synced'>) => {
+      // Lightweight zero-network anti-spam cooldown (15s per device in Crisis Mode)
+      const cooldown = checkActionCooldown('crisis_pin', 15000);
+      if (!cooldown.allowed) {
+        const msg = `Anti-spam cooldown: please wait ${cooldown.waitSeconds}s before posting another pin.`;
+        showToast(msg);
+        throw new Error(msg);
+      }
+
+      const cleanTitle = sanitizeText(pinData.title, FIELD_LIMITS.PIN_TITLE);
+      const cleanDesc = sanitizeText(pinData.description, FIELD_LIMITS.PIN_DESC);
+      const cleanAuthor = sanitizeText(pinData.authorName || 'Local Resident', FIELD_LIMITS.AUTHOR_NAME);
+      const cleanContact = pinData.contactNote
+        ? sanitizeText(pinData.contactNote, FIELD_LIMITS.PIN_CONTACT)
+        : undefined;
+
+      if (cleanTitle.length < 3) {
+        const msg = 'Please enter a short description (at least 3 characters).';
+        showToast(msg);
+        throw new Error(msg);
+      }
+
+      const safeLat = Math.max(-90, Math.min(90, Number(pinData.lat) || userLocation.lat));
+      const safeLng = Math.max(-180, Math.min(180, Number(pinData.lng) || userLocation.lng));
+
+      const pin: CrisisPin = {
+        ...pinData,
+        title: cleanTitle,
+        description: cleanDesc || cleanTitle,
+        authorName: cleanAuthor || 'Local Resident',
+        contactNote: cleanContact,
+        lat: Number(safeLat.toFixed(5)),
+        lng: Number(safeLng.toFixed(5)),
+        id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        status: 'open',
+        createdAt: new Date().toISOString(),
+        synced: networkQuality === 'online',
+      };
+
+      setRawCrisisPins((prev) => [pin, ...prev]);
+      await saveOfflinePin(pin);
+
+      if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+        setDoc(doc(db, 'crisisPins', pin.id), pin).catch(() => {});
+      }
+
+      // If running inside Capacitor mobile app and offline, also queue into Bluetooth Mesh!
+      if (isNativeApp && networkQuality === 'offline') {
+        await bluetoothMeshEngine.createAndQueueMessage({
+          kind: pin.type === 'have' ? 'pin_have' : 'pin_need',
+          senderName: pin.authorName,
+          body: `${pin.title} — ${pin.description}`,
+          category: pin.category,
+          urgency: pin.urgency,
+          lat: pin.lat,
+          lng: pin.lng,
+        });
+      }
+
+      showToast(
+        pin.type === 'need'
+          ? `Posted "I NEED" (${pin.urgency.toUpperCase()}) pin to Emergency Grid`
+          : `Posted "I HAVE" supply pin to Emergency Grid`
+      );
+      return pin;
+    },
+    [networkQuality, isNativeApp, showToast]
+  );
+
+  const claimCrisisPin = useCallback(
+    (pinId: string, volunteerName: string) => {
+      const claimedAt = new Date().toISOString();
+      setRawCrisisPins((prev) => {
+        const exists = prev.some((p) => p.id === pinId);
+        if (exists) {
+          return prev.map((p) =>
+            p.id === pinId ? { ...p, status: 'claimed', claimedBy: volunteerName, claimedAt } : p
+          );
+        }
+        // If claiming an auto-converted Library item, materialize it in rawCrisisPins
+        const autoPin = effectiveCrisisPins.find((p) => p.id === pinId);
+        if (!autoPin) return prev;
+        return [{ ...autoPin, status: 'claimed', claimedBy: volunteerName, claimedAt }, ...prev];
+      });
+
+      if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+        updateDoc(doc(db, 'crisisPins', pinId), {
+          status: 'claimed',
+          claimedBy: volunteerName,
+          claimedAt,
+        }).catch(() => {});
+      }
+
+      if (isNativeApp && networkQuality === 'offline') {
+        bluetoothMeshEngine.createAndQueueMessage({
+          kind: 'volunteer_claim',
+          senderName: volunteerName,
+          body: `Volunteer ${volunteerName} claimed dispatch pin ${pinId}`,
+          targetPinId: pinId,
+        });
+      }
+
+      showToast(`Dispatch claimed by ${volunteerName} — shortest path locked`);
+    },
+    [effectiveCrisisPins, networkQuality, isNativeApp, showToast]
+  );
+
+  const fulfillCrisisPin = useCallback(
+    (pinId: string) => {
+      setRawCrisisPins((prev) =>
+        prev.map((p) => (p.id === pinId ? { ...p, status: 'fulfilled' } : p))
+      );
+      if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+        updateDoc(doc(db, 'crisisPins', pinId), { status: 'fulfilled' }).catch(() => {});
+      }
+      showToast('Marked emergency request as fulfilled');
+    },
+    [networkQuality, showToast]
+  );
+
+  // Admin Disaster Zone & Govt Alert simulation
+  const triggerDisasterZone = useCallback(
+    (zoneData: Omit<DisasterZone, 'id' | 'triggeredAt' | 'triggeredBy'>) => {
+      const zone: DisasterZone = {
+        ...zoneData,
+        id: `zone-${Date.now()}`,
+        triggeredAt: new Date().toISOString(),
+        triggeredBy: currentUser?.displayName || 'Admin Commander',
+      };
+      setDisasterZone(zone);
+      setDismissedAlertId(null);
+      if (zone.active) {
+        setManualModeOverride(null);
+        dispatchSystemNotification(
+          `🚨 ${zone.type} Alert in Your Area`,
+          `${zone.title} (${zone.etaText}) — Download Offline Map & Switch to Crisis Mode.`
+        );
+      }
+      if (isFirebaseConfigured && db) {
+        setDoc(doc(db, 'disasterZones', 'active'), zone).catch(() => {});
+      }
+      showToast(
+        zone.active
+          ? `Activated ${zone.type} disaster alert zone (${zone.radiusKm} km radius)`
+          : 'Disaster zone saved (inactive)'
+      );
+    },
+    [currentUser, showToast]
+  );
+
+  const deactivateDisasterZone = useCallback(() => {
+    setDisasterZone((prev) => (prev ? { ...prev, active: false } : null));
+    if (isFirebaseConfigured && db) {
+      setDoc(doc(db, 'disasterZones', 'active'), { active: false }, { merge: true }).catch(
+        () => {}
+      );
+    }
+    showToast('Deactivated Area Disaster alert zone');
+  }, [showToast]);
+
+  const simulateGovtAlert = useCallback(() => {
+    const alert = createMockSachetAlert(
+      userLocation.lat,
+      userLocation.lng,
+      userLocation.district
+    );
+    setSimulatedAlert(alert);
+    setDismissedAlertId(null);
+    dispatchSystemNotification(
+      '⚠️ Severe Weather Alert in your area in 2 hrs',
+      'NDMA SACHET CAP 1.2 Alert — Download Offline Map & Prepare for Crisis Mode.'
+    );
+    showToast('Injected simulated NDMA SACHET CAP 1.2 Early Warning Alert');
+  }, [userLocation, showToast]);
+
+  const clearSimulatedAlert = useCallback(() => {
+    setSimulatedAlert(null);
+    showToast('Cleared simulated government alert');
+  }, [showToast]);
+
+  // Volunteers management
+  const setVolunteerStatus = useCallback(
+    (uid: string, status: 'approved' | 'revoked' | 'pending') => {
+      setVolunteers((prev) =>
+        prev.map((v) => (v.uid === uid ? { ...v, volunteerStatus: status } : v))
+      );
+      if (isFirebaseConfigured && db) {
+        updateDoc(doc(db, 'users', uid), { volunteerStatus: status }).catch(() => {});
+      }
+      showToast(`Volunteer status updated to ${status}`);
+    },
+    [showToast]
+  );
+
+  // Offline map caching
+  const startDownloadOfflineMap = useCallback(async () => {
+    if (isDownloadingMap) return;
+    if (networkQuality === 'offline') {
+      showToast('Cannot download new map tiles while completely offline.');
+      return;
+    }
+    setIsDownloadingMap(true);
+    setTileDownloadProgress({ completed: 0, total: 100, failed: 0, percent: 0 });
+    try {
+      const meta = await downloadNeighborhoodTiles(
+        userLocation.lat,
+        userLocation.lng,
+        (prog) => setTileDownloadProgress(prog)
+      );
+      setOfflineMapMeta(meta);
+      showToast(`Cached ${meta.tileCount} neighborhood map tiles (${meta.estimatedMb} MB) for offline Crisis Mode`);
+    } catch {
+      showToast('Map tile caching encountered an error — partial tiles saved');
+    } finally {
+      setIsDownloadingMap(false);
+    }
+  }, [isDownloadingMap, networkQuality, userLocation, showToast]);
+
+  const clearOfflineMap = useCallback(async () => {
+    await clearCachedMapTiles();
+    setOfflineMapMeta(null);
+    setTileDownloadProgress(null);
+    showToast('Cleared cached offline map tiles');
+  }, [showToast]);
+
+  // Reset Demo State
+  const resetDemoState = useCallback(async () => {
+    setLibraryItems(INITIAL_LIBRARY_ITEMS);
+    setBookings(INITIAL_BOOKINGS);
+    setRawCrisisPins(INITIAL_CRISIS_PINS);
+    setVolunteers(INITIAL_VOLUNTEERS);
+    setDisasterZone(null);
+    setSimulatedAlert(null);
+    setNetworkSimModeState('real');
+    setManualModeOverride(null);
+    setCrisisVolunteerActive(false);
+    setDismissedAlertId(null);
+    setPatchyDismissed(false);
+    localStorage.removeItem(STORAGE_KEY);
+    resetActionCooldowns();
+    await clearMeshMessages();
+    showToast('Demo state cleanly reset to initial baseline');
+  }, [showToast]);
+
+  const isAdmin = currentUser?.role === 'admin';
+
+  const value: CommonsGridContextValue = {
+    mode,
+    manualModeOverride,
+    setModeManually,
+    networkQuality,
+    realNetworkQuality,
+    networkLatencyMs,
+    networkSimMode,
+    setNetworkSimMode,
+    showPatchyBanner,
+    dismissPatchyBanner: () => setPatchyDismissed(true),
+    isNativeApp,
+    permissions,
+    refreshPermissions,
+    showPermissionsModal,
+    setShowPermissionsModal,
+    userLocation,
+    locateUser,
+    currentUser,
+    authLoading,
+    isAdmin,
+    crisisVolunteerActive,
+    activateCrisisVolunteer,
+    deactivateCrisisVolunteer,
+    signInEmail,
+    signUpEmail,
+    signInGoogle,
+    signInDemoAccount,
+    signOutUser,
+    libraryItems,
+    bookings,
+    createBooking,
+    addConditionLog,
+    returnBooking,
+    addLibraryItem,
+    updateLibraryItemStatus,
+    deleteLibraryItem,
+    convertLibraryItemToCrisisPin,
+    rawCrisisPins,
+    effectiveCrisisPins,
+    addCrisisPin,
+    claimCrisisPin,
+    fulfillCrisisPin,
+    disasterZone,
+    triggerDisasterZone,
+    deactivateDisasterZone,
+    govtAlerts,
+    govtFeedMeta,
+    activeWarningAlert,
+    dismissWarningAlert: () => activeWarningAlert && setDismissedAlertId(activeWarningAlert.id),
+    refreshGovtAlerts,
+    simulateGovtAlert,
+    clearSimulatedAlert,
+    volunteers,
+    setVolunteerStatus,
+    offlineMapMeta,
+    tileDownloadProgress,
+    isDownloadingMap,
+    startDownloadOfflineMap,
+    clearOfflineMap,
+    resetDemoState,
+    toastMessage,
+    showToast,
+  };
+
+  return <CommonsGridContext.Provider value={value}>{children}</CommonsGridContext.Provider>;
+};
+
+export function useCommonsGrid(): CommonsGridContextValue {
+  const ctx = useContext(CommonsGridContext);
+  if (!ctx) throw new Error('useCommonsGrid must be used within CommonsGridProvider');
+  return ctx;
+}
