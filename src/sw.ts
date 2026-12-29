@@ -5,7 +5,7 @@ declare const self: ServiceWorkerGlobalScope & {
 };
 
 // Bumped cache version automatically purges stale v1 mobile shells on update
-const APP_CACHE = 'commonsgrid-app-shell-v12';
+const APP_CACHE = 'commonsgrid-app-shell-v13';
 const OSM_TILE_CACHE = 'commonsgrid-osm-tiles-v1';
 const GOVT_ALERTS_CACHE = 'commonsgrid-govt-alerts-v1';
 

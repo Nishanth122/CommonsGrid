@@ -130,9 +130,23 @@ function loadLocalState(): PersistedState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      const cleanBookings = deduplicateBookings(parsed.bookings ?? INITIAL_BOOKINGS);
+      const completedItemIds = new Set(
+        cleanBookings
+          .filter(
+            (b) =>
+              b.status === 'picked_up' ||
+              b.status === 'returned' ||
+              b.status === 'completed_sale'
+          )
+          .map((b) => b.itemId)
+      );
+      const rawItems = Array.isArray(parsed.libraryItems)
+        ? parsed.libraryItems
+        : INITIAL_LIBRARY_ITEMS;
       return {
-        libraryItems: parsed.libraryItems?.length ? parsed.libraryItems : INITIAL_LIBRARY_ITEMS,
-        bookings: deduplicateBookings(parsed.bookings ?? INITIAL_BOOKINGS),
+        libraryItems: rawItems.filter((item) => !completedItemIds.has(item.id)),
+        bookings: cleanBookings,
         crisisPins: parsed.crisisPins?.length ? parsed.crisisPins : INITIAL_CRISIS_PINS,
         volunteers: parsed.volunteers?.length ? parsed.volunteers : INITIAL_VOLUNTEERS,
         adminEmails: parsed.adminEmails?.length ? parsed.adminEmails : [],
@@ -1301,6 +1315,16 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [bookings, currentUser, pushNotification, showToast]
   );
 
+  const takeDownListing = useCallback(
+    (itemId: string) => {
+      setLibraryItems((prev) => prev.filter((item) => item.id !== itemId));
+      if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+        deleteDoc(doc(db, 'libraryItems', itemId)).catch(() => {});
+      }
+    },
+    [networkQuality]
+  );
+
   const markBookingDeliveryPickedUp = useCallback(
     (
       bookingId: string,
@@ -1348,14 +1372,16 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
             : b
         )
       );
+      // Take down the listing from the catalog once picked up
+      takeDownListing(target.itemId);
       pushNotification(
         '📦 Volunteer Picked Up Item (Photo Verified)',
-        `${volName} uploaded pickup proof for "${target.itemName}" and is en route to your address.`,
+        `${volName} uploaded pickup proof for "${target.itemName}" and is en route to your address. Listing removed from catalog.`,
         'volunteer'
       );
-      showToast('Pickup proof photo saved — out for delivery!');
+      showToast('Pickup proof photo saved — out for delivery & listing taken down!');
     },
-    [bookings, currentUser, userLocation.lat, userLocation.lng, pushNotification, showToast]
+    [bookings, currentUser, userLocation.lat, userLocation.lng, takeDownListing, pushNotification, showToast]
   );
 
   const markBookingDeliveryCompleted = useCallback(
@@ -1396,12 +1422,18 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         timestamp: nowIso,
       };
 
+      const isReturnDropoff = target.deliveryScheduledFor === 'Return Pickup';
       setBookings((prev) =>
         prev.map((b) =>
           b.id === bookingId
             ? {
                 ...b,
-                status: b.listingMode === 'sell' ? 'completed_sale' : 'picked_up',
+                status: isReturnDropoff
+                  ? 'returned'
+                  : b.listingMode === 'sell'
+                  ? 'completed_sale'
+                  : 'picked_up',
+                depositStatus: isReturnDropoff ? 'returned' : b.depositStatus,
                 deliveryStatus: 'delivered',
                 volunteerDropoffProof: dropoffProof,
                 deliveryMessages: [...(b.deliveryMessages || []), msg],
@@ -1409,20 +1441,16 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
             : b
         )
       );
-      if (target.listingMode === 'sell') {
-        setLibraryItems((prev) => prev.filter((item) => item.id !== target.itemId));
-        if (isFirebaseConfigured && db && networkQuality !== 'offline') {
-          deleteDoc(doc(db, 'libraryItems', target.itemId)).catch(() => {});
-        }
-      }
+      // Always take down the completed/picked-up/returned listing from the catalog
+      takeDownListing(target.itemId);
       pushNotification(
         '✅ Delivered with Drop-Off Photo!',
-        `"${target.itemName}" delivered by ${volName} (${proof.handoverType}). View photo proof in My Bookings.`,
+        `"${target.itemName}" delivered by ${volName} (${proof.handoverType}). Listing taken down from catalog.`,
         'volunteer'
       );
-      showToast('Drop-off proof photo saved — delivery completed!');
+      showToast('Drop-off proof photo saved — order completed & listing taken down!');
     },
-    [bookings, currentUser, userLocation.lat, userLocation.lng, networkQuality, pushNotification, showToast]
+    [bookings, currentUser, userLocation.lat, userLocation.lng, takeDownListing, pushNotification, showToast]
   );
 
   const rescheduleBookingDelivery = useCallback(
@@ -1559,29 +1587,23 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         })
       );
 
-      if (log.phase === 'check-out' && targetBooking && targetBooking.listingMode === 'sell') {
-        // Completed sale pickup -> remove the finished Sell listing from the catalog
-        setLibraryItems((prev) => prev.filter((item) => item.id !== targetBooking.itemId));
-        if (isFirebaseConfigured && db && networkQuality !== 'offline') {
-          deleteDoc(doc(db, 'libraryItems', targetBooking.itemId)).catch(() => {});
-        }
+      if (log.phase === 'check-out' && targetBooking) {
+        // Order picked up -> take down the listing from the active catalog
+        takeDownListing(targetBooking.itemId);
       }
 
       if (log.phase === 'check-in' && log.condition !== 'Damaged' && targetBooking) {
-        setLibraryItems((prev) =>
-          prev.map((item) =>
-            item.id === targetBooking.itemId ? { ...item, status: 'available' } : item
-          )
-        );
+        // Order returned & completed -> take down the listing from the active catalog
+        takeDownListing(targetBooking.itemId);
       }
 
       if (log.phase === 'check-out') {
         pushNotification(
           'Item Marked Picked Up',
-          `Pickup photo verified for ${targetBooking?.itemName || 'your booking'}.`,
+          `Pickup photo verified for ${targetBooking?.itemName || 'your booking'}. Listing taken down from catalog.`,
           'booking'
         );
-        showToast('Pickup photo saved — status marked as Picked Up!');
+        showToast('Pickup photo saved — marked Picked Up & listing taken down!');
       } else if (log.condition === 'Damaged') {
         pushNotification(
           'Damage Reported — Dispute Opened',
@@ -1591,14 +1613,14 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         showToast('Damage noted — Dispute opened so both parties can agree on extra repair cost.');
       } else {
         pushNotification(
-          'Item Deposited Back & Refund Released',
-          `Return photo verified for ${targetBooking?.itemName || 'booking'}. Deposit ₹${targetBooking?.depositAmount ?? 0} marked returned.`,
+          'Item Deposited Back & Listing Taken Down',
+          `Return photo verified for ${targetBooking?.itemName || 'booking'}. Deposit ₹${targetBooking?.depositAmount ?? 0} marked returned and listing taken down.`,
           'booking'
         );
-        showToast('Return photo verified — marked Deposited Back & deposit released!');
+        showToast('Return photo verified — Deposited Back, deposit released & listing taken down!');
       }
     },
-    [bookings, pushNotification, showToast]
+    [bookings, takeDownListing, pushNotification, showToast]
   );
 
   const openBookingDispute = useCallback(
@@ -1704,11 +1726,14 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const agreeDisputePrice = useCallback(
     (bookingId: string, agreedAmount: number) => {
       const finalAmt = Math.max(0, Math.round(Number(agreedAmount) || 0));
+      const target = bookings.find((b) => b.id === bookingId);
       setBookings((prev) =>
         prev.map((b) => {
           if (b.id !== bookingId || !b.dispute) return b;
           return {
             ...b,
+            status: finalAmt === 0 ? 'returned' : b.status,
+            depositStatus: finalAmt === 0 ? 'returned' : b.depositStatus,
             dispute: {
               ...b.dispute,
               status: finalAmt === 0 ? 'paid_resolved' : 'agreed',
@@ -1732,13 +1757,16 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
           };
         })
       );
+      if (finalAmt === 0 && target) {
+        takeDownListing(target.itemId);
+      }
       showToast(
         finalAmt === 0
-          ? 'Dispute resolved with ₹0 extra charge!'
+          ? 'Dispute resolved with ₹0 extra charge — order completed & listing taken down!'
           : `Agreed on ₹${finalAmt} extra payment — pay via Owner UPI QR to close dispute.`
       );
     },
-    [currentUser, showToast]
+    [bookings, currentUser, takeDownListing, showToast]
   );
 
   const settleDisputeExtraPayment = useCallback(
@@ -1762,18 +1790,16 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         })
       );
       if (target) {
-        setLibraryItems((prev) =>
-          prev.map((i) => (i.id === target.itemId ? { ...i, status: 'available' } : i))
-        );
+        takeDownListing(target.itemId);
       }
       pushNotification(
         'Dispute Settled via UPI',
-        `Extra repair settlement (Ref: ${cleanUtr}) recorded and item returned.`,
+        `Extra repair settlement (Ref: ${cleanUtr}) recorded, order completed & listing taken down.`,
         'dispute'
       );
-      showToast('Extra payment confirmed via UPI — Dispute resolved!');
+      showToast('Extra payment confirmed via UPI — Dispute resolved & listing taken down!');
     },
-    [bookings, pushNotification, showToast]
+    [bookings, takeDownListing, pushNotification, showToast]
   );
 
   const returnBooking = useCallback(
@@ -1791,22 +1817,23 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         )
       );
       if (target) {
-        setLibraryItems((prev) =>
-          prev.map((item) =>
-            item.id === target.itemId ? { ...item, status: 'available' } : item
-          )
-        );
+        takeDownListing(target.itemId);
       }
-      showToast('Item marked returned & refundable deposit released');
+      showToast('Item marked returned, deposit released & listing taken down');
     },
-    [bookings, showToast]
+    [bookings, takeDownListing, showToast]
   );
 
   const cancelBooking = useCallback(
     (bookingId: string) => {
       const target = bookings.find((b) => b.id === bookingId);
       setBookings((prev) => prev.filter((b) => b.id !== bookingId));
-      if (target) {
+      const wasCompleted =
+        target &&
+        (target.status === 'returned' ||
+          target.status === 'completed_sale' ||
+          target.status === 'picked_up');
+      if (target && !wasCompleted) {
         setLibraryItems((prev) =>
           prev.map((item) =>
             item.id === target.itemId ? { ...item, status: 'available' } : item
@@ -1816,7 +1843,11 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       if (isFirebaseConfigured && db && networkQuality !== 'offline') {
         deleteDoc(doc(db, 'bookings', bookingId)).catch(() => {});
       }
-      showToast('Booking removed and item restored to available');
+      showToast(
+        wasCompleted
+          ? 'Completed booking cleared from history'
+          : 'Booking cancelled and item restored to available'
+      );
     },
     [bookings, networkQuality, showToast]
   );
