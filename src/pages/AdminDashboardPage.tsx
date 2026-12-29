@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   BellRing,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Flame,
   Plus,
   Radio,
@@ -68,6 +70,8 @@ export const AdminDashboardPage: React.FC = () => {
   // Admin Login Form state
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Trigger Area Disaster controls
@@ -96,8 +100,13 @@ export const AdminDashboardPage: React.FC = () => {
   const handleAdminSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
-    const res = await signInEmail(email, password);
-    if (!res.ok) setAuthError(res.error || 'Admin login failed');
+    setSigningIn(true);
+    try {
+      const res = await signInEmail(email, password);
+      if (!res.ok) setAuthError(res.error || 'Admin login failed');
+    } finally {
+      setSigningIn(false);
+    }
   };
 
   if (!isAdmin) {
@@ -132,21 +141,35 @@ export const AdminDashboardPage: React.FC = () => {
               <input
                 type="email"
                 required
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                placeholder="Enter your admin email"
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">Password</label>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter admin password"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter admin password"
+                  className="w-full pl-3 pr-10 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  aria-label="Toggle password visibility"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
             {authError && (
               <div className="text-xs bg-red-950 border border-red-800 text-red-200 rounded-lg p-2.5">
@@ -155,9 +178,10 @@ export const AdminDashboardPage: React.FC = () => {
             )}
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm cursor-pointer"
+              disabled={signingIn}
+              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm cursor-pointer disabled:opacity-60"
             >
-              Sign In to Admin Dashboard
+              {signingIn ? 'Verifying Admin...' : 'Sign In to Admin Dashboard'}
             </button>
           </form>
 

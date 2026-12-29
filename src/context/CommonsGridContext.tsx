@@ -609,50 +609,58 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
 
       // Strict Admin RBAC: ONLY verified Firebase Auth Custom Claim `token.admin === true`
-      // Never trusts client-editable Firestore user profile fields or frontend email lists.
+      // Force-refresh token result first, falling back to cached token if offline.
       let hasAdminClaim = false;
       try {
-        const tokenResult = await fbUser.getIdTokenResult();
+        const tokenResult = await fbUser.getIdTokenResult(true);
         hasAdminClaim = tokenResult.claims?.admin === true;
       } catch {
-        hasAdminClaim = false;
+        try {
+          const cached = await fbUser.getIdTokenResult(false);
+          hasAdminClaim = cached.claims?.admin === true;
+        } catch {
+          hasAdminClaim = false;
+        }
       }
 
       const email = (fbUser.email || '').toLowerCase();
-      const userRef = doc(db!, 'users', fbUser.uid);
-      try {
-        const snap = await getDoc(userRef);
-        if (snap.exists()) {
-          const data = snap.data() as UserProfile;
-          const safeRole: UserRole = hasAdminClaim
-            ? 'admin'
-            : data.role === 'volunteer'
-            ? 'volunteer'
-            : 'resident';
-          setCurrentUser({ ...data, uid: fbUser.uid, role: safeRole });
-        } else {
-          const role: UserRole = hasAdminClaim ? 'admin' : 'resident';
-          const profile: UserProfile = {
-            uid: fbUser.uid,
-            email,
-            displayName: sanitizeText(fbUser.displayName || 'Neighbor', FIELD_LIMITS.AUTHOR_NAME),
-            role,
-            createdAt: new Date().toISOString(),
-          };
-          await setDoc(userRef, profile);
-          setCurrentUser(profile);
-        }
-      } catch {
-        const role: UserRole = hasAdminClaim ? 'admin' : 'resident';
-        setCurrentUser({
-          uid: fbUser.uid,
-          email,
-          displayName: sanitizeText(fbUser.displayName || 'Neighbor', FIELD_LIMITS.AUTHOR_NAME),
-          role,
-          createdAt: new Date().toISOString(),
-        });
-      } finally {
-        setAuthLoading(false);
+      const baseProfile: UserProfile = {
+        uid: fbUser.uid,
+        email,
+        displayName: sanitizeText(
+          fbUser.displayName || email.split('@')[0] || 'Neighbor',
+          FIELD_LIMITS.AUTHOR_NAME
+        ),
+        role: hasAdminClaim ? 'admin' : 'resident',
+        createdAt: new Date().toISOString(),
+      };
+
+      // Unlock UI & Admin Dashboard IMMEDIATELY without blocking on Firestore network calls
+      setCurrentUser(baseProfile);
+      setAuthLoading(false);
+
+      // Background non-blocking profile sync (never blocks login even if Firestore isn't enabled yet)
+      if (db) {
+        const userRef = doc(db, 'users', fbUser.uid);
+        getDoc(userRef)
+          .then((snap) => {
+            if (snap.exists()) {
+              const data = snap.data() as UserProfile;
+              const safeRole: UserRole = hasAdminClaim
+                ? 'admin'
+                : data.role === 'volunteer'
+                ? 'volunteer'
+                : 'resident';
+              setCurrentUser({ ...baseProfile, ...data, uid: fbUser.uid, role: safeRole });
+            } else {
+              setDoc(userRef, stripUndefined(baseProfile as unknown as Record<string, unknown>)).catch(
+                () => {}
+              );
+            }
+          })
+          .catch(() => {
+            // Ignore if Firestore database is offline or not yet provisioned
+          });
       }
     });
 
@@ -848,16 +856,15 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   // Auth actions
   const signInEmail = useCallback(async (email: string, password: string) => {
+    const cleanedEmail = email.trim().toLowerCase();
     if (!isFirebaseConfigured || !auth) {
-      const normalized = email.trim().toLowerCase();
-      const isDemoAdmin = normalized.includes('admin');
-      // Minimize stored PII in demo localStorage (do not persist raw email/passwords)
+      const isDemoAdmin = cleanedEmail.includes('admin');
       const user: UserProfile = {
         uid: `demo-${Date.now()}`,
         email: '',
         displayName: isDemoAdmin
           ? 'CommonsGrid Admin (Demo)'
-          : sanitizeText(normalized.split('@')[0] || 'Neighbor', FIELD_LIMITS.AUTHOR_NAME),
+          : sanitizeText(cleanedEmail.split('@')[0] || 'Neighbor', FIELD_LIMITS.AUTHOR_NAME),
         role: isDemoAdmin ? 'admin' : 'resident',
         createdAt: new Date().toISOString(),
       };
@@ -866,7 +873,19 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       return { ok: true };
     }
     try {
-      await signInWithEmailAndPassword(auth, email, password);
+      const cred = await signInWithEmailAndPassword(auth, cleanedEmail, password);
+      const tokenResult = await cred.user.getIdTokenResult(true);
+      const hasAdminClaim = tokenResult.claims?.admin === true;
+      setCurrentUser({
+        uid: cred.user.uid,
+        email: (cred.user.email || cleanedEmail).toLowerCase(),
+        displayName: sanitizeText(
+          cred.user.displayName || cleanedEmail.split('@')[0] || 'Neighbor',
+          FIELD_LIMITS.AUTHOR_NAME
+        ),
+        role: hasAdminClaim ? 'admin' : 'resident',
+        createdAt: new Date().toISOString(),
+      });
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Sign-in failed' };
@@ -898,18 +917,28 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
 
       try {
-        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        const cleanedEmail = email.trim().toLowerCase();
+        const cred = await createUserWithEmailAndPassword(auth, cleanedEmail, password);
         await updateProfile(cred.user, { displayName });
         const profile: UserProfile = {
           uid: cred.user.uid,
-          email: email.trim().toLowerCase(),
-          displayName,
+          email: cleanedEmail,
+          displayName: sanitizeText(displayName, FIELD_LIMITS.AUTHOR_NAME),
           role,
           volunteerStatus: role === 'volunteer' ? 'pending' : undefined,
           createdAt: new Date().toISOString(),
         };
-        await setDoc(doc(db, 'users', cred.user.uid), profile);
         setCurrentUser(profile);
+        if (db) {
+          try {
+            setDoc(
+              doc(db, 'users', cred.user.uid),
+              stripUndefined(profile as unknown as Record<string, unknown>)
+            ).catch(() => {});
+          } catch {
+            // Non-fatal
+          }
+        }
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : 'Registration failed' };
