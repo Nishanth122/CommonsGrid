@@ -7,6 +7,7 @@ import {
   Clock,
   Compass,
   Droplets,
+  ExternalLink,
   HandHeart,
   HeartPulse,
   Home,
@@ -23,7 +24,11 @@ import {
 } from 'lucide-react';
 import { useCommonsGrid } from '../context/CommonsGridContext';
 import type { CrisisCategory, CrisisPin, CrisisUrgency } from '../types';
-import { computeOptimalDispatchPairs, formatDistance } from '../utils/geo';
+import {
+  buildGoogleMapsDirectionsUrl,
+  computeOptimalDispatchPairs,
+  formatDistance,
+} from '../utils/geo';
 import { FIELD_LIMITS } from '../utils/security';
 import { DualModeMap } from './DualModeMap';
 import { OfflineCompassGuide } from './OfflineCompassGuide';
@@ -59,6 +64,7 @@ export const CrisisGridView: React.FC = () => {
   const [dispatchTab, setDispatchTab] = useState<'open' | 'my_tasks'>('open');
   const [filterType, setFilterType] = useState<'all' | 'need' | 'have' | 'library'>('all');
   const [selectedNeedId, setSelectedNeedId] = useState<string | null>(null);
+  const [routeCleared, setRouteCleared] = useState(false);
 
   // Requirement 4: Push-to-Later Time Reschedule Modal state
   const [reschedulePinId, setReschedulePinId] = useState<string | null>(null);
@@ -84,12 +90,13 @@ export const CrisisGridView: React.FC = () => {
   );
 
   const activeRoutePair = useMemo(() => {
+    if (routeCleared) return null;
     if (selectedNeedId) {
       const found = dispatchPairs.find((p) => p.needPin.id === selectedNeedId);
       if (found) return found;
     }
     return dispatchPairs[0] || null;
-  }, [dispatchPairs, selectedNeedId]);
+  }, [dispatchPairs, selectedNeedId, routeCleared]);
 
   const filteredPins = useMemo(() => {
     return effectiveCrisisPins.filter((pin) => {
@@ -145,6 +152,7 @@ export const CrisisGridView: React.FC = () => {
 
   const handleSelectMapPin = (pin: CrisisPin) => {
     if (pin.type === 'need') {
+      setRouteCleared(false);
       setSelectedNeedId(pin.id);
     }
   };
@@ -176,6 +184,9 @@ export const CrisisGridView: React.FC = () => {
       ? `Today ${rescheduleCustomTime.trim()}`
       : rescheduleSlot;
     rescheduleAndRelistCrisisPin(reschedulePinId, chosenTime, rescheduleNote);
+    // Reset / clear the active map path when a request is pushed to a later time
+    setSelectedNeedId(null);
+    setRouteCleared(true);
     setReschedulePinId(null);
     setRescheduleCustomTime('');
     setRescheduleNote('');
@@ -269,7 +280,14 @@ export const CrisisGridView: React.FC = () => {
         </section>
 
         {/* Bluetooth Mesh Badge (Web) OR Native BLE Mesh Panel (Mobile App) */}
-        {(!isNativeApp || mobileTab === 'mesh') && <BluetoothMeshPanel />}
+        {(!isNativeApp || mobileTab === 'mesh') && (
+          <BluetoothMeshPanel
+            onRouteReset={() => {
+              setSelectedNeedId(null);
+              setRouteCleared(true);
+            }}
+          />
+        )}
 
         {/* Desktop Split-Screen: Left = Map + Compass; Right = Shortest-Path Dispatch Feed */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -288,6 +306,10 @@ export const CrisisGridView: React.FC = () => {
                 networkQuality={networkQuality}
                 darkTheme
                 onSelectPin={handleSelectMapPin}
+                onClearRoute={() => {
+                  setSelectedNeedId(null);
+                  setRouteCleared(true);
+                }}
               />
             </div>
 
@@ -363,7 +385,10 @@ export const CrisisGridView: React.FC = () => {
                   return (
                     <div
                       key={pair.needPin.id}
-                      onClick={() => setSelectedNeedId(pair.needPin.id)}
+                      onClick={() => {
+                        setRouteCleared(false);
+                        setSelectedNeedId(pair.needPin.id);
+                      }}
                       className={`p-3 rounded-xl border cursor-pointer space-y-2 ${
                         isSelected
                           ? 'bg-zinc-950 border-amber-500'
@@ -440,6 +465,24 @@ export const CrisisGridView: React.FC = () => {
                           {pair.cardinal}
                         </span>
                         <div className="flex flex-wrap gap-1.5">
+                          <a
+                            href={buildGoogleMapsDirectionsUrl({
+                              originLat: userLocation.lat,
+                              originLng: userLocation.lng,
+                              destLat: pair.needPin.lat,
+                              destLng: pair.needPin.lng,
+                              waypointLat: pair.supplyPin?.lat,
+                              waypointLng: pair.supplyPin?.lng,
+                            })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-sky-300 font-bold text-[11px] flex items-center gap-1"
+                            title="Open turn-by-turn route in Google Maps"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            Maps
+                          </a>
                           {pair.needPin.status === 'open' && (
                             <>
                               <button
@@ -448,6 +491,7 @@ export const CrisisGridView: React.FC = () => {
                                   e.stopPropagation();
                                   if (!crisisVolunteerActive) activateCrisisVolunteer();
                                   claimCrisisPin(pair.needPin.id, volunteerName);
+                                  setRouteCleared(false);
                                   setSelectedNeedId(pair.needPin.id);
                                   setDispatchTab('my_tasks');
                                 }}
@@ -484,6 +528,8 @@ export const CrisisGridView: React.FC = () => {
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   fulfillCrisisPin(pair.needPin.id);
+                                  setSelectedNeedId(null);
+                                  setRouteCleared(true);
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] cursor-pointer"
                               >

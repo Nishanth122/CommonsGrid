@@ -75,7 +75,11 @@ const QUICK_SOS_CHIPS = [
   'Medical assistance needed urgently',
 ];
 
-export const BluetoothMeshPanel: React.FC = () => {
+interface BluetoothMeshPanelProps {
+  onRouteReset?: () => void;
+}
+
+export const BluetoothMeshPanel: React.FC<BluetoothMeshPanelProps> = ({ onRouteReset }) => {
   const {
     userLocation,
     currentUser,
@@ -194,9 +198,11 @@ export const BluetoothMeshPanel: React.FC = () => {
       } else if (claimAction === 'delivered') {
         structuredBody = `[DELIVERED] Completed "${taskName}" — no further volunteers needed${noteSuffix}`;
         if (targetPin) fulfillCrisisPin(targetPin.id);
+        onRouteReset?.();
       } else if (claimAction === 'push_later') {
         structuredBody = `[PUSHED LATER: ${pushTimeOption}] Relisted "${taskName}" for open volunteers${noteSuffix}`;
         if (targetPin) rescheduleAndRelistCrisisPin(targetPin.id, pushTimeOption, msgText.trim());
+        onRouteReset?.();
       } else {
         structuredBody = `[BACKUP NEEDED] Need extra volunteer for "${taskName}"${noteSuffix}`;
       }

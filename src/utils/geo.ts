@@ -106,7 +106,9 @@ export function computeOptimalDispatchPairs(
       : volToNeed;
 
     const bearingDeg = calculateBearingDeg(volunteerLat, volunteerLng, needPin.lat, needPin.lng);
-    const priorityScore = URGENCY_WEIGHT[needPin.urgency] - distanceKm * 3.5;
+    // Deprioritize pushed/rescheduled pins so immediate un-pushed needs rank above them
+    const rescheduledPenalty = needPin.scheduledForTime ? 35 : 0;
+    const priorityScore = URGENCY_WEIGHT[needPin.urgency] - distanceKm * 3.5 - rescheduledPenalty;
 
     return {
       needPin,
@@ -122,6 +124,38 @@ export function computeOptimalDispatchPairs(
   });
 
   return pairs.sort((a, b) => b.priorityScore - a.priorityScore);
+}
+
+/**
+ * Builds an official Google Maps turn-by-turn directions URL (opens native Google Maps app on Android/iOS).
+ */
+export function buildGoogleMapsDirectionsUrl(params: {
+  originLat?: number;
+  originLng?: number;
+  destLat: number;
+  destLng: number;
+  waypointLat?: number;
+  waypointLng?: number;
+}): string {
+  const qs = new URLSearchParams({
+    api: '1',
+    destination: `${params.destLat},${params.destLng}`,
+    travelmode: 'driving',
+  });
+  if (typeof params.originLat === 'number' && typeof params.originLng === 'number') {
+    qs.set('origin', `${params.originLat},${params.originLng}`);
+  }
+  if (typeof params.waypointLat === 'number' && typeof params.waypointLng === 'number') {
+    qs.set('waypoints', `${params.waypointLat},${params.waypointLng}`);
+  }
+  return `https://www.google.com/maps/dir/?${qs.toString()}`;
+}
+
+/**
+ * Builds a Google Maps search URL for a street address or GPS coordinate.
+ */
+export function buildGoogleMapsPlaceUrl(query: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
 /**

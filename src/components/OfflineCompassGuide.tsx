@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Compass, LocateFixed, Navigation, Package } from 'lucide-react';
+import { Compass, ExternalLink, LocateFixed, Navigation, Package } from 'lucide-react';
 import type { VolunteerRoutePair } from '../types';
 import {
   bearingToCardinal,
+  buildGoogleMapsDirectionsUrl,
   calculateBearingDeg,
   formatDistance,
   haversineDistanceKm,
@@ -177,6 +178,21 @@ export const OfflineCompassGuide: React.FC<OfflineCompassGuideProps> = ({
           <div className="text-[11px] text-zinc-400">
             Target GPS: <code className="text-zinc-200">{target.lat.toFixed(4)}, {target.lng.toFixed(4)}</code>
           </div>
+
+          <a
+            href={buildGoogleMapsDirectionsUrl({
+              originLat: userLocation.lat,
+              originLng: userLocation.lng,
+              destLat: target.lat,
+              destLng: target.lng,
+            })}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-xs flex items-center justify-center gap-1.5"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Open Turn-by-Turn in Google Maps</span>
+          </a>
         </div>
       </div>
     </div>

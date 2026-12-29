@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Compass, Layers, Navigation, WifiOff } from 'lucide-react';
+import { Compass, ExternalLink, Layers, Navigation, WifiOff, X } from 'lucide-react';
 import type { CrisisPin, DisasterZone, NetworkQuality, VolunteerRoutePair } from '../types';
 import { isGoogleMapsConfigured, loadGoogleMapsApi } from '../services/googleMaps';
-import { formatDistance } from '../utils/geo';
+import { buildGoogleMapsDirectionsUrl, formatDistance } from '../utils/geo';
 import { escapeHtml } from '../utils/security';
 
 interface DualModeMapProps {
@@ -15,6 +15,7 @@ interface DualModeMapProps {
   darkTheme?: boolean;
   heightClass?: string;
   onSelectPin?: (pin: CrisisPin) => void;
+  onClearRoute?: () => void;
   onPickLocation?: (lat: number, lng: number) => void;
   pickedPoint?: { lat: number; lng: number; radiusKm?: number } | null;
 }
@@ -28,6 +29,7 @@ export const DualModeMap: React.FC<DualModeMapProps> = ({
   darkTheme = true,
   heightClass = 'h-[420px] lg:h-[560px]',
   onSelectPin,
+  onClearRoute,
   onPickLocation,
   pickedPoint,
 }) => {
@@ -423,22 +425,50 @@ export const DualModeMap: React.FC<DualModeMapProps> = ({
         <div ref={leafletContainerRef} className={`w-full ${heightClass}`} />
       )}
 
-      {/* Bottom Floating Active Route Summary */}
-      {routeSummary && (
-        <div className="absolute bottom-3 left-3 right-3 z-[400] bg-zinc-950/95 border border-amber-500/50 rounded-xl px-3.5 py-2.5 text-xs text-zinc-100 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+      {/* Bottom Floating Active Route Summary + Google Maps Link + Reset Path */}
+      {routeSummary && activeRoute && (
+        <div className="absolute bottom-3 left-3 right-3 z-[400] bg-zinc-950/95 border border-amber-500/50 rounded-xl px-3 py-2.5 text-xs text-zinc-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             {networkQuality === 'offline' ? (
               <Compass className="w-4 h-4 text-amber-400 shrink-0" />
             ) : (
               <Navigation className="w-4 h-4 text-amber-400 shrink-0" />
             )}
-            <span className="font-semibold">{routeSummary}</span>
+            <div className="min-w-0">
+              <div className="font-semibold truncate">{routeSummary}</div>
+              <div className="text-[11px] text-amber-300 font-bold truncate">
+                → {activeRoute.needPin.title}
+              </div>
+            </div>
           </div>
-          {activeRoute && (
-            <span className="text-[11px] text-amber-300 font-bold truncate max-w-[180px]">
-              → {activeRoute.needPin.title}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <a
+              href={buildGoogleMapsDirectionsUrl({
+                originLat: center.lat,
+                originLng: center.lng,
+                destLat: activeRoute.needPin.lat,
+                destLng: activeRoute.needPin.lng,
+                waypointLat: activeRoute.supplyPin?.lat,
+                waypointLng: activeRoute.supplyPin?.lng,
+              })}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-[11px] flex items-center gap-1"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Google Maps</span>
+            </a>
+            {onClearRoute && (
+              <button
+                type="button"
+                onClick={onClearRoute}
+                title="Reset / Clear Map Path"
+                className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
