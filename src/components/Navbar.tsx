@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bell,
   Download,
+  KeyRound,
   Loader2,
   LogIn,
   LogOut,
@@ -19,9 +20,10 @@ import { useCommonsGrid } from '../context/CommonsGridContext';
 
 interface NavbarProps {
   onOpenAuth: () => void;
+  onOpenChangePassword: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
+export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth, onOpenChangePassword }) => {
   const location = useLocation();
   const {
     mode,
@@ -292,23 +294,38 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
               <span className="hidden sm:inline">{isAdminRoute ? 'App' : 'Admin'}</span>
             </Link>
 
-            {/* Sign In / Sign Out */}
+            {/* Sign In / Change Password / Sign Out */}
             {currentUser ? (
-              <button
-                type="button"
-                onClick={signOutUser}
-                className={`h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  isCrisis
-                    ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-                title={`Signed in as ${currentUser.displayName} — Tap to sign out`}
-              >
-                <span className="hidden sm:inline max-w-[84px] truncate">
-                  {currentUser.displayName}
-                </span>
-                <LogOut className="w-3.5 h-3.5 shrink-0" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenChangePassword}
+                  className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer ${
+                    isCrisis
+                      ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-amber-500'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                  title="Create / Change Password"
+                  aria-label="Change Password"
+                >
+                  <KeyRound className="w-4 h-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={signOutUser}
+                  className={`h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    isCrisis
+                      ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                  title={`Signed in as ${currentUser.displayName} — Tap to sign out`}
+                >
+                  <span className="hidden sm:inline max-w-[84px] truncate">
+                    {currentUser.displayName}
+                  </span>
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                </button>
+              </div>
             ) : (
               !isCrisis && (
                 <button

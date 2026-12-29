@@ -9,12 +9,16 @@ import React, {
 } from 'react';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendPasswordResetEmail,
   signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
+  updatePassword,
   updateProfile,
 } from 'firebase/auth';
 import {
@@ -176,6 +180,11 @@ interface CommonsGridContextValue {
     role: Exclude<UserRole, 'admin'>
   ) => Promise<{ ok: boolean; error?: string }>;
   signInGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  sendPasswordReset: (email: string) => Promise<{ ok: boolean; message: string }>;
+  changeUserPassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; message: string }>;
   signInDemoAccount: (role: UserRole) => void;
   signOutUser: () => Promise<void>;
 
@@ -962,6 +971,70 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       return { ok: false, error: err instanceof Error ? err.message : 'Google Sign-In failed' };
     }
   }, []);
+
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<{ ok: boolean; message: string }> => {
+      const cleaned = email.trim().toLowerCase();
+      if (!cleaned || !cleaned.includes('@')) {
+        return { ok: false, message: 'Enter a valid email address.' };
+      }
+      if (!isFirebaseConfigured || !auth) {
+        return {
+          ok: false,
+          message: 'Password reset emails require live Firebase Auth configuration.',
+        };
+      }
+      try {
+        await sendPasswordResetEmail(auth, cleaned);
+        const msg = `Password reset link sent to ${cleaned}. Check your inbox and spam folder.`;
+        showToast(msg);
+        return { ok: true, message: msg };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Failed to send password reset email.',
+        };
+      }
+    },
+    [showToast]
+  );
+
+  const changeUserPassword = useCallback(
+    async (
+      currentPassword: string,
+      newPassword: string
+    ): Promise<{ ok: boolean; message: string }> => {
+      if (newPassword.length < 6) {
+        return { ok: false, message: 'New password must be at least 6 characters long.' };
+      }
+      if (!isFirebaseConfigured || !auth?.currentUser) {
+        return {
+          ok: false,
+          message: 'Sign in with a live Firebase email account to change your password.',
+        };
+      }
+      try {
+        const fbUser = auth.currentUser;
+        if (fbUser.email && currentPassword) {
+          const cred = EmailAuthProvider.credential(fbUser.email, currentPassword);
+          await reauthenticateWithCredential(fbUser, cred);
+        }
+        await updatePassword(fbUser, newPassword);
+        const msg = 'Password updated successfully!';
+        showToast(msg);
+        return { ok: true, message: msg };
+      } catch (err) {
+        return {
+          ok: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Could not update password. Verify your current password and try again.',
+        };
+      }
+    },
+    [showToast]
+  );
 
   const signInDemoAccount = useCallback(
     (role: UserRole) => {
@@ -1986,6 +2059,8 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     signInEmail,
     signUpEmail,
     signInGoogle,
+    sendPasswordReset,
+    changeUserPassword,
     signInDemoAccount,
     signOutUser,
     libraryItems,

@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  KeyRound,
   Plus,
   Radio,
   RotateCcw,
@@ -32,12 +33,19 @@ import { isFirebaseConfigured } from '../services/firebase';
 
 const DISASTER_TYPES: DisasterType[] = ['Flood', 'Power Outage', 'Heatwave', 'Cyclone'];
 
-export const AdminDashboardPage: React.FC = () => {
+interface AdminDashboardPageProps {
+  onOpenChangePassword?: () => void;
+}
+
+export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
+  onOpenChangePassword,
+}) => {
   const {
     currentUser,
     isAdmin,
     signInEmail,
     signInGoogle,
+    sendPasswordReset,
     signInDemoAccount,
     userLocation,
     effectiveCrisisPins,
@@ -73,6 +81,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
 
   // Trigger Area Disaster controls
   const [zoneLat, setZoneLat] = useState(disasterZone?.lat ?? userLocation.lat);
@@ -151,7 +160,26 @@ export const AdminDashboardPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">Password</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-300">Password</label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setAuthError(null);
+                    setResetMessage(null);
+                    if (!email.trim()) {
+                      setAuthError('Enter your admin email above first, then tap Forgot password.');
+                      return;
+                    }
+                    const res = await sendPasswordReset(email);
+                    if (res.ok) setResetMessage(res.message);
+                    else setAuthError(res.message);
+                  }}
+                  className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 hover:underline cursor-pointer"
+                >
+                  Forgot password?
+                </button>
+              </div>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -174,6 +202,11 @@ export const AdminDashboardPage: React.FC = () => {
             {authError && (
               <div className="text-xs bg-red-950 border border-red-800 text-red-200 rounded-lg p-2.5">
                 {authError}
+              </div>
+            )}
+            {resetMessage && (
+              <div className="text-xs bg-emerald-950 border border-emerald-700 text-emerald-200 rounded-lg p-2.5">
+                {resetMessage}
               </div>
             )}
             <button
@@ -288,6 +321,16 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenChangePassword && (
+              <button
+                type="button"
+                onClick={onOpenChangePassword}
+                className="px-3.5 py-2 rounded-xl bg-indigo-950 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4" />
+                Change Password
+              </button>
+            )}
             <Link
               to="/"
               className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5"
