@@ -94,7 +94,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
   );
 
   return (
-    <div className="sticky top-0 z-40 w-full">
+    <div
+      className="sticky top-0 z-40 w-full"
+      style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
       <header
         className={`border-b ${
           isCrisis

@@ -563,7 +563,10 @@ export const CrisisGridView: React.FC = () => {
       </div>
 
       {/* Mobile Thumb-Friendly Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-zinc-950 border-t border-amber-500/40 px-2 py-2">
+      <nav
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-zinc-950 border-t border-amber-500/40 px-2 pt-2"
+        style={{ paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))' }}
+      >
         <div
           className={`grid gap-1 max-w-md mx-auto ${
             isNativeApp ? 'grid-cols-5' : 'grid-cols-4'
