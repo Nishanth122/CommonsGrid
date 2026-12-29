@@ -10,12 +10,12 @@ import {
   Clock,
   Download,
   Droplets,
-  Filter,
   HeartPulse,
   LampDesk,
   Loader2,
   MapPin,
   PackageCheck,
+  RefreshCw,
   Scissors,
   Search,
   ShieldCheck,
@@ -23,9 +23,9 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { useCommonsGrid } from '../context/CommonsGridContext';
 import type { Booking, LibraryCategory, LibraryItem } from '../types';
-import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { isFirebaseConfigured, storage } from '../services/firebase';
 import { FIELD_LIMITS, validateConditionPhotoFile } from '../utils/security';
 
@@ -39,6 +39,23 @@ const CATEGORIES: Array<'All' | LibraryCategory> = [
   'Study & Work',
   'Emergency & Power',
 ];
+
+function getCategoryStyle(category: LibraryCategory): string {
+  switch (category) {
+    case 'Medical & Mobility':
+      return 'bg-rose-50 text-rose-600 border-rose-100';
+    case 'Emergency & Power':
+      return 'bg-amber-50 text-amber-600 border-amber-100';
+    case 'Crafting & Sewing':
+      return 'bg-purple-50 text-purple-600 border-purple-100';
+    case 'Events & Seating':
+      return 'bg-sky-50 text-sky-600 border-sky-100';
+    case 'Study & Work':
+      return 'bg-indigo-50 text-indigo-600 border-indigo-100';
+    default:
+      return 'bg-emerald-50 text-emerald-700 border-emerald-100';
+  }
+}
 
 function ItemIcon({ name, className }: { name: string; className?: string }) {
   switch (name) {
@@ -142,7 +159,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
 
   const handleOpenBooking = (item: LibraryItem) => {
     if (!currentUser) {
-      showToast('Please sign in to reserve Library of Things items in Normal Mode');
+      showToast('Sign in to reserve Library of Things items');
       onOpenAuth();
       return;
     }
@@ -173,7 +190,6 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Enforce strict MIME (JPEG/PNG/WebP) & 5 MB size validation matching storage.rules
     const check = validateConditionPhotoFile(file);
     if (!check.ok) {
       showToast(check.error);
@@ -189,10 +205,10 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
         await uploadBytes(fileRef, file, { contentType: file.type });
         const url = await getDownloadURL(fileRef);
         setLogPhoto(url);
-        showToast('Condition photo securely uploaded to Firebase Storage');
+        showToast('Condition photo securely uploaded');
         return;
       } catch {
-        showToast('Storage upload fell back to local verified preview');
+        showToast('Saved local verified photo preview');
       }
     }
 
@@ -223,77 +239,72 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
     setLogPhoto(undefined);
   };
 
+  const availableCount = libraryItems.filter((i) => i.status === 'available').length;
+
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-slate-50 text-slate-900 pb-14">
-      {/* Hero / Preparedness Strip */}
-      <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-7 grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
-          <div className="lg:col-span-2 space-y-2.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-semibold">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Normal Mode — Neighborhood Library of Things
+    <div className="min-h-[calc(100vh-4rem)] bg-slate-50/80 text-slate-900 pb-16 w-full overflow-x-hidden">
+      {/* Compact, Clean Hero Banner */}
+      <section className="bg-slate-900 text-white border-b border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-2 max-w-2xl">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 text-[11px] font-semibold">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Library of Things · {availableCount} Ready to Borrow</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Borrow neighborhood tools &amp; medical gear today. Instant emergency supply grid if
-              disaster strikes.
+            <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight leading-snug">
+              Borrow neighborhood tools free today. Instant emergency grid if crisis hits.
             </h1>
-            <p className="text-slate-300 text-sm max-w-2xl">
-              Zero rental fees with transparent refundable deposits, camera condition logs, and
-              automated return reminders. Every available item auto-converts into an{' '}
-              <span className="text-amber-300 font-semibold">&ldquo;I HAVE&rdquo;</span> pin when
-              Crisis Mode activates.
+            <p className="text-slate-400 text-xs sm:text-sm leading-relaxed">
+              Refundable deposits, camera condition logs, and zero rental fees. Available items
+              auto-convert to <span className="text-amber-300 font-semibold">I HAVE</span> supply
+              pins in Crisis Mode.
             </p>
           </div>
 
-          {/* Offline Map Pre-Caching & Govt Feed Readiness Card */}
-          <div className="bg-white/10 backdrop-blur border border-white/15 rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">
-                Crisis Preparedness
-              </div>
+          {/* Sleek Compact Preparedness Bar */}
+          <div className="bg-slate-800/80 border border-slate-700/80 rounded-2xl p-3.5 sm:p-4 lg:w-80 shrink-0 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-bold uppercase tracking-wider text-emerald-400">
+                Offline Preparedness
+              </span>
               <button
                 type="button"
                 onClick={refreshGovtAlerts}
-                className="text-[11px] text-slate-300 hover:text-white underline cursor-pointer"
+                className="text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer"
               >
-                Check NDMA / GDACS
+                <RefreshCw className="w-3 h-3" />
+                <span>NDMA / GDACS</span>
               </button>
             </div>
-            <div className="text-xs text-slate-200 space-y-1">
-              <div>
-                Offline Map:{' '}
-                <strong className="text-white">
-                  {offlineMapMeta
-                    ? `${offlineMapMeta.tileCount} tiles (${offlineMapMeta.estimatedMb} MB)`
-                    : 'Not downloaded yet'}
-                </strong>
-              </div>
-              <div>
-                Govt Feeds:{' '}
-                <strong className="text-white">
-                  {govtFeedMeta?.ok
-                    ? `SACHET (${govtFeedMeta.sources.sachet.count}) · GDACS (${govtFeedMeta.sources.gdacs.count})`
-                    : govtAlerts.length > 0
-                    ? `${govtAlerts.length} active alert(s)`
-                    : 'NDMA SACHET + GDACS Ready'}
-                </strong>
-              </div>
+
+            <div className="flex items-center justify-between text-xs text-slate-300">
+              <span>
+                {offlineMapMeta
+                  ? `${offlineMapMeta.tileCount} tiles (${offlineMapMeta.estimatedMb} MB)`
+                  : 'Offline map not cached'}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {govtFeedMeta?.ok
+                  ? `${govtAlerts.length} alerts`
+                  : 'Feed standby'}
+              </span>
             </div>
+
             <button
               type="button"
               onClick={startDownloadOfflineMap}
               disabled={isDownloadingMap}
-              className="w-full py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="w-full py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {isDownloadingMap ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Caching Local OSM Tiles ({tileDownloadProgress?.percent ?? 0}%)...
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Caching Map ({tileDownloadProgress?.percent ?? 0}%)</span>
                 </>
               ) : (
                 <>
-                  <Download className="w-4 h-4" />
-                  Download Neighborhood Map (Offline)
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{offlineMapMeta ? 'Refresh Offline Map' : 'Download Offline Map'}</span>
                 </>
               )}
             </button>
@@ -301,227 +312,271 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
         </div>
       </section>
 
-      {/* Main Content Container */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6">
-        {/* Top Sub-Navigation */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-          <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
+      {/* Main Content */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
+        {/* Clean Single-Row Sub-Navigation + Deposit Pill */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid grid-cols-2 sm:inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-2xs w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setActiveTab('catalog')}
-              className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer ${
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer ${
                 activeTab === 'catalog'
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Tool &amp; Equipment Catalog ({libraryItems.length})
+              Catalog ({libraryItems.length})
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('bookings')}
-              className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeTab === 'bookings'
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              My Bookings &amp; Deposits
-              <span className="px-1.5 py-0.5 rounded-full text-[11px] bg-emerald-500/20 text-emerald-700 font-bold">
+              <span>My Bookings</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                  activeTab === 'bookings'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
                 {bookings.length}
               </span>
             </button>
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-slate-600">
-            <div className="flex items-center gap-1.5 bg-white border border-slate-200 px-3 py-1.5 rounded-lg">
-              <Wallet className="w-3.5 h-3.5 text-emerald-600" />
-              <span>
-                Refundable Deposits Held: <strong>₹{totalHeldDeposits}</strong>
-              </span>
-            </div>
+          <div className="flex items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 px-3 py-2 rounded-xl shadow-2xs">
+            <Wallet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>
+              Refundable Deposits Held: <strong className="text-slate-900">₹{totalHeldDeposits}</strong>
+            </span>
           </div>
         </div>
 
         {activeTab === 'catalog' ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Desktop Sidebar Filters */}
-            <aside className="lg:col-span-3 bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-5 lg:sticky lg:top-20">
-              <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5 mb-2">
-                  <Search className="w-3.5 h-3.5" />
-                  Search Catalog
-                </label>
+          <>
+            {/* Mobile Compact Search + Horizontal Scrollable Category Chips */}
+            <div className="lg:hidden space-y-3">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Drill, ladder, wheelchair..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  placeholder="Search drill, ladder, wheelchair..."
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
 
-              <div>
-                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5 mb-2">
-                  <Filter className="w-3.5 h-3.5" />
-                  Categories
-                </div>
-                <div className="flex flex-wrap lg:flex-col gap-1.5">
-                  {CATEGORIES.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setSelectedCategory(cat)}
-                      className={`text-left px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-                        selectedCategory === cat
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4">
+                {CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
+                      selectedCategory === cat
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
               </div>
+            </div>
 
-              <div className="pt-3 border-t border-slate-100">
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Desktop Sidebar Filters */}
+              <aside className="hidden lg:block lg:col-span-3 bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-5 sticky top-20">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
-                    type="checkbox"
-                    checked={availabilityFilter === 'available'}
-                    onChange={(e) =>
-                      setAvailabilityFilter(e.target.checked ? 'available' : 'all')
-                    }
-                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search items..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
-                  Show available items only
-                </label>
-              </div>
-            </aside>
+                </div>
 
-            {/* 3-Column Item Grid (4-col on xl when space permits) */}
-            <div className="lg:col-span-9 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-              {filteredItems.map((item) => (
-                <article
-                  key={item.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs hover:shadow-md transition-shadow flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2 mb-3">
-                      <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                        <ItemIcon name={item.imageIcon} className="w-5 h-5" />
-                      </div>
-                      <div className="flex flex-col items-end gap-1">
+                <div>
+                  <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                    Categories
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat)}
+                        className={`text-left px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
+                          selectedCategory === cat
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={availabilityFilter === 'available'}
+                      onChange={(e) =>
+                        setAvailabilityFilter(e.target.checked ? 'available' : 'all')
+                      }
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    Available items only
+                  </label>
+                </div>
+              </aside>
+
+              {/* Crisp 3-Column Item Grid */}
+              <div className="lg:col-span-9 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                {filteredItems.map((item) => (
+                  <article
+                    key={item.id}
+                    className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div
+                          className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${getCategoryStyle(
+                            item.category
+                          )}`}
+                        >
+                          <ItemIcon name={item.imageIcon} className="w-5 h-5" />
+                        </div>
                         <span
-                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full ${
                             item.status === 'available'
-                              ? 'bg-emerald-100 text-emerald-800'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
                               : item.status === 'borrowed'
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-slate-200 text-slate-700'
+                              ? 'bg-amber-50 text-amber-700 border border-amber-200/70'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
                           }`}
                         >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              item.status === 'available'
+                                ? 'bg-emerald-500'
+                                : item.status === 'borrowed'
+                                ? 'bg-amber-500'
+                                : 'bg-slate-400'
+                            }`}
+                          />
                           {item.status === 'available'
                             ? 'Available'
                             : item.status === 'borrowed'
                             ? 'Borrowed'
                             : 'Maintenance'}
                         </span>
-                        <span className="text-[10px] text-slate-500 font-medium">
-                          Crisis Tag: {item.crisisCategory}
-                        </span>
+                      </div>
+
+                      <div>
+                        <div className="text-[11px] font-semibold text-slate-400 mb-0.5">
+                          {item.category} · Crisis: {item.crisisCategory}
+                        </div>
+                        <h3 className="font-bold text-slate-900 text-[15px] leading-snug">
+                          {item.name}
+                        </h3>
+                        <p className="text-xs text-slate-500 leading-relaxed mt-1.5 line-clamp-2">
+                          {item.description}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {item.specs.slice(0, 3).map((spec) => (
+                          <span
+                            key={spec}
+                            className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-600"
+                          >
+                            {spec}
+                          </span>
+                        ))}
                       </div>
                     </div>
 
-                    <div className="text-[11px] font-semibold text-emerald-700 mb-0.5">
-                      {item.category}
-                    </div>
-                    <h3 className="font-bold text-slate-900 text-base leading-snug mb-1.5">
-                      {item.name}
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed mb-3">
-                      {item.description}
-                    </p>
-
-                    <div className="flex flex-wrap gap-1.5 mb-3">
-                      {item.specs.map((spec) => (
-                        <span
-                          key={spec}
-                          className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-700"
-                        >
-                          {spec}
+                    <div className="pt-3 border-t border-slate-100 space-y-3">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="flex items-center gap-1 text-slate-500 truncate min-w-0">
+                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="truncate">{item.neighborhood}</span>
                         </span>
-                      ))}
+                        <span className="font-bold text-slate-900 shrink-0">
+                          ₹{item.depositAmount}
+                          <span className="font-normal text-slate-400"> dep.</span>
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={item.status !== 'available'}
+                        onClick={() => handleOpenBooking(item)}
+                        className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer bg-slate-900 hover:bg-emerald-600 text-white transition-colors disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>{item.status === 'available' ? 'Reserve Item' : 'Checked Out'}</span>
+                      </button>
                     </div>
+                  </article>
+                ))}
+
+                {filteredItems.length === 0 && (
+                  <div className="col-span-full bg-white border border-slate-200 rounded-2xl p-10 text-center text-slate-500 text-sm">
+                    No tools or equipment match your search.
                   </div>
-
-                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                    <div className="flex items-center justify-between text-xs text-slate-600">
-                      <span className="flex items-center gap-1 truncate">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        {item.neighborhood}
-                      </span>
-                      <span className="font-bold text-slate-900 shrink-0">
-                        ₹{item.depositAmount} deposit
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={item.status !== 'available'}
-                      onClick={() => handleOpenBooking(item)}
-                      className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer bg-slate-900 hover:bg-emerald-700 text-white disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed"
-                    >
-                      <Calendar className="w-3.5 h-3.5" />
-                      {item.status === 'available' ? 'Book & Reserve' : 'Currently Checked Out'}
-                    </button>
-                  </div>
-                </article>
-              ))}
-
-              {filteredItems.length === 0 && (
-                <div className="col-span-full bg-white border border-slate-200 rounded-2xl p-10 text-center text-slate-500 text-sm">
-                  No tools or equipment match your current filters.
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
+          </>
         ) : (
           /* Bookings, Deposits, Condition Photo Logs & Automated Return Reminders */
           <div className="space-y-4">
             {bookings.map((booking) => (
               <div
                 key={booking.id}
-                className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-4"
+                className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-bold text-base text-slate-900">{booking.itemName}</h3>
                       <span
-                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full uppercase ${
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
                           booking.status === 'active'
-                            ? 'bg-blue-100 text-blue-800'
+                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
                             : booking.status === 'returned'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border border-amber-200'
                         }`}
                       >
                         {booking.status}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-600 mt-1 flex flex-wrap gap-3">
+                    <div className="text-xs text-slate-500 mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
                       <span className="flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5" />
                         {booking.startDate} → {booking.endDate}
                       </span>
                       <span className="flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5" />
-                        Pickup: {booking.pickupWindow}
+                        {booking.pickupWindow}
                       </span>
                       <span className="flex items-center gap-1">
                         <Wallet className="w-3.5 h-3.5 text-emerald-600" />
-                        Deposit ₹{booking.depositAmount} ({booking.depositStatus.replace('_', ' ')})
+                        ₹{booking.depositAmount} ({booking.depositStatus.replace('_', ' ')})
                       </span>
                     </div>
                   </div>
@@ -534,7 +589,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                           setLogBooking(booking);
                           setLogPhase('check-out');
                         }}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
                       >
                         <Camera className="w-3.5 h-3.5" />
                         Check-Out Photo
@@ -545,33 +600,30 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                           setLogBooking(booking);
                           setLogPhase('check-in');
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                        className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        Check-In &amp; Return
+                        Return &amp; Check-In
                       </button>
                     </div>
                   )}
                 </div>
 
-                {/* Automated Return Reminder Notice */}
                 {booking.status === 'active' && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-900 flex items-center gap-2">
-                    <Bell className="w-4 h-4 text-amber-600 shrink-0" />
+                  <div className="bg-amber-50/80 border border-amber-200/80 rounded-xl px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2">
+                    <Bell className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     <span>
-                      <strong>Automated Return Reminder:</strong> Scheduled for{' '}
-                      <strong>{booking.endDate}</strong>. Upload a check-in condition photo to
-                      automatically release your <strong>₹{booking.depositAmount}</strong>{' '}
-                      refundable deposit.
+                      <strong>Return Reminder:</strong> Due back on{' '}
+                      <strong>{booking.endDate}</strong>. Log your check-in photo to release your{' '}
+                      <strong>₹{booking.depositAmount}</strong> deposit.
                     </span>
                   </div>
                 )}
 
-                {/* Condition Logs Timeline */}
                 {booking.conditionLogs.length > 0 && (
-                  <div className="pt-2 border-t border-slate-100">
-                    <div className="text-xs font-bold text-slate-500 uppercase mb-2">
-                      Condition Check-In / Check-Out Logs
+                  <div className="pt-3 border-t border-slate-100">
+                    <div className="text-[11px] font-bold text-slate-400 uppercase mb-2">
+                      Condition Logs
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {booking.conditionLogs.map((log) => (
@@ -583,10 +635,10 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                             <img
                               src={log.photoDataUrl}
                               alt={`${log.phase} condition`}
-                              className="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0"
+                              className="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
                             />
                           )}
-                          <div className="text-xs space-y-0.5">
+                          <div className="text-xs space-y-0.5 min-w-0">
                             <div className="font-bold text-slate-900 capitalize">
                               {log.phase} — {log.condition}
                             </div>
@@ -610,27 +662,26 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
       {bookingItem && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-              <div>
-                <h2 className="font-bold text-base">Reserve {bookingItem.name}</h2>
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="font-bold text-base truncate">Reserve {bookingItem.name}</h2>
                 <p className="text-xs text-slate-300">
-                  {bookingItem.neighborhood} · Refundable Deposit: ₹{bookingItem.depositAmount}
+                  {bookingItem.neighborhood} · ₹{bookingItem.depositAmount} Refundable Deposit
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setBookingItem(null)}
-                className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleConfirmBooking} className="p-6 space-y-4">
-              {/* 14-Day Visual Availability Strip */}
+            <form onSubmit={handleConfirmBooking} className="p-5 space-y-4">
               <div>
                 <div className="text-xs font-bold text-slate-700 mb-2">
-                  Next 14 Days Availability Calendar
+                  14-Day Availability Calendar
                 </div>
                 <div className="grid grid-cols-7 gap-1.5">
                   {next14Days.map((d) => {
@@ -672,7 +723,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                     min={todayStr}
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                   />
                 </div>
                 <div>
@@ -685,7 +736,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                     min={startDate}
                     value={endDate}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                   />
                 </div>
               </div>
@@ -697,7 +748,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                 <select
                   value={pickupWindow}
                   onChange={(e) => setPickupWindow(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 >
                   <option>09:00 AM - 11:00 AM</option>
                   <option>10:00 AM - 12:00 PM</option>
@@ -708,21 +759,22 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Short Request Note / Purpose
+                  Purpose / Note
                 </label>
                 <textarea
                   rows={2}
+                  maxLength={FIELD_LIMITS.BOOKING_PURPOSE}
                   required
                   value={purpose}
                   onChange={(e) => setPurpose(e.target.value)}
-                  placeholder="e.g., Installing shelving at home — will return cleaned with check-in photo."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  placeholder="Short note on how you'll use the item..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
               </div>
 
               <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900">
-                <strong>₹{bookingItem.depositAmount} Refundable Deposit</strong> is held until
-                return inspection and released automatically on clean check-in.
+                <strong>₹{bookingItem.depositAmount} Refundable Deposit</strong> is released
+                automatically upon clean return check-in.
               </div>
 
               <div className="flex gap-2 justify-end">
@@ -737,7 +789,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                   type="submit"
                   className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                 >
-                  Confirm Reservation
+                  Confirm Booking
                 </button>
               </div>
             </form>
@@ -749,24 +801,24 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
       {logBooking && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200">
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-              <div>
-                <h2 className="font-bold text-base capitalize">{logPhase} Condition Photo Log</h2>
-                <p className="text-xs text-slate-300">{logBooking.itemName}</p>
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div className="min-w-0">
+                <h2 className="font-bold text-base capitalize">{logPhase} Condition Log</h2>
+                <p className="text-xs text-slate-300 truncate">{logBooking.itemName}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setLogBooking(null)}
-                className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitConditionLog} className="p-6 space-y-4">
+            <form onSubmit={handleSubmitConditionLog} className="p-5 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Capture / Upload Condition Photo
+                  Condition Photo
                 </label>
                 <input
                   type="file"
@@ -776,7 +828,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                   className="w-full text-xs file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:text-emerald-700 file:font-semibold"
                 />
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Allowed: JPEG, PNG, WebP · Max 5 MB
+                  JPEG, PNG, or WebP · Max 5 MB
                 </p>
                 {logPhoto && (
                   <img
@@ -789,14 +841,14 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Item Condition
+                  Condition Rating
                 </label>
                 <select
                   value={logCondition}
                   onChange={(e) =>
                     setLogCondition(e.target.value as 'Excellent' | 'Good' | 'Fair' | 'Damaged')
                   }
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 >
                   <option value="Excellent">Excellent (No wear)</option>
                   <option value="Good">Good (Normal wear)</option>
@@ -806,16 +858,14 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Inspection Notes
-                </label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
                 <textarea
                   rows={2}
                   maxLength={FIELD_LIMITS.CONDITION_NOTES}
                   value={logNotes}
                   onChange={(e) => setLogNotes(e.target.value)}
                   placeholder="Batteries charged, accessories complete..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
               </div>
 

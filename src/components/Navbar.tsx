@@ -44,107 +44,113 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
   const isCrisis = mode === 'crisis';
   const isAdminRoute = location.pathname.startsWith('/admin');
 
+  const modeSwitcher = (fullWidth = false) => (
+    <div
+      className={`flex items-center rounded-full p-1 border ${
+        fullWidth ? 'w-full grid grid-cols-2' : ''
+      } ${
+        isCrisis ? 'bg-zinc-900 border-zinc-800' : 'bg-slate-100 border-slate-200/80'
+      }`}
+      role="group"
+      aria-label="Mode Switcher"
+    >
+      <button
+        type="button"
+        onClick={() => setModeManually('normal')}
+        disabled={networkQuality === 'offline'}
+        title={
+          networkQuality === 'offline'
+            ? 'Offline — Normal Mode requires internet connectivity'
+            : 'Switch to Normal Mode (Library of Things)'
+        }
+        className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+          !isCrisis
+            ? 'bg-slate-900 text-white shadow-xs'
+            : 'text-zinc-400 hover:text-zinc-200'
+        }`}
+      >
+        <Wrench className="w-3.5 h-3.5 shrink-0" />
+        <span>Normal</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setModeManually('crisis')}
+        className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+          isCrisis
+            ? 'bg-amber-500 text-zinc-950 font-bold shadow-xs'
+            : 'text-slate-600 hover:text-red-600'
+        }`}
+      >
+        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+        <span>Crisis</span>
+      </button>
+    </div>
+  );
+
   return (
-    <div className="sticky top-0 z-40">
-      {/* Main Header */}
+    <div className="sticky top-0 z-40 w-full">
       <header
         className={`border-b ${
           isCrisis
-            ? 'bg-zinc-950 border-amber-500/40 text-zinc-100'
-            : 'bg-white/95 backdrop-blur border-slate-200 text-slate-900'
+            ? 'bg-zinc-950/95 backdrop-blur border-amber-500/30 text-zinc-100'
+            : 'bg-white/95 backdrop-blur border-slate-200/80 text-slate-900'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+        {/* Top Row */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
           {/* Brand */}
-          <Link to="/" className="flex items-center gap-2.5 shrink-0">
+          <Link to="/" className="flex items-center gap-2.5 min-w-0 shrink-0">
             <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold ${
+              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 isCrisis
                   ? 'bg-amber-500 text-zinc-950'
-                  : 'bg-slate-900 text-emerald-400'
+                  : 'bg-slate-900 text-emerald-400 shadow-xs'
               }`}
             >
-              {isCrisis ? <Radio className="w-5 h-5" /> : <Wrench className="w-5 h-5" />}
+              {isCrisis ? (
+                <Radio className="w-4 h-4 sm:w-5 sm:h-5" />
+              ) : (
+                <Wrench className="w-4 h-4 sm:w-5 sm:h-5" />
+              )}
             </div>
-            <div className="leading-tight">
-              <div className="font-bold tracking-tight text-base flex items-center gap-1.5">
-                CommonsGrid
+            <div className="leading-tight min-w-0">
+              <div className="font-bold tracking-tight text-sm sm:text-base flex items-center gap-1.5">
+                <span className="truncate">CommonsGrid</span>
                 <span
-                  className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded ${
+                  className={`hidden sm:inline-block text-[10px] uppercase font-bold px-1.5 py-0.5 rounded-md ${
                     isCrisis
                       ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
                       : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                   }`}
                 >
-                  {isCrisis ? 'Crisis Grid' : 'Library'}
+                  {isCrisis ? 'Crisis' : 'Library'}
                 </span>
               </div>
               <div
-                className={`text-[11px] hidden sm:block ${
+                className={`text-[11px] hidden lg:block ${
                   isCrisis ? 'text-zinc-400' : 'text-slate-500'
                 }`}
               >
-                {isCrisis
-                  ? 'Reverse-Amazon Emergency Grid'
-                  : 'Neighborhood Library of Things'}
+                {isCrisis ? 'Reverse-Amazon Emergency Grid' : 'Neighborhood Library of Things'}
               </div>
             </div>
           </Link>
 
-          {/* Prominent Manual Mode Switch Toggle (Everyone can switch anytime) */}
-          <div
-            className={`flex items-center rounded-full p-1 border ${
-              isCrisis
-                ? 'bg-zinc-900 border-zinc-700'
-                : 'bg-slate-100 border-slate-200'
-            }`}
-            role="group"
-            aria-label="Mode Switcher"
-          >
-            <button
-              type="button"
-              onClick={() => setModeManually('normal')}
-              disabled={networkQuality === 'offline'}
-              title={
-                networkQuality === 'offline'
-                  ? 'Offline — Normal Mode requires internet connectivity'
-                  : 'Switch to Normal Mode (Library of Things)'
-              }
-              className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                !isCrisis
-                  ? 'bg-slate-900 text-white shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              <span>Normal</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setModeManually('crisis')}
-              className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-                isCrisis
-                  ? 'bg-amber-500 text-zinc-950 font-bold'
-                  : 'text-slate-600 hover:text-red-600'
-              }`}
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>Crisis</span>
-            </button>
-          </div>
+          {/* Desktop Center Mode Toggle */}
+          <div className="hidden md:block shrink-0">{modeSwitcher(false)}</div>
 
-          {/* Right Controls: Network Pill, Offline Map, Permissions, Admin, Auth */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Network Status Indicator */}
+          {/* Right Controls (Clean, Never Wrapping) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Desktop Network Pill */}
             <div
-              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
+              className={`hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap ${
                 networkQuality === 'online'
                   ? isCrisis
                     ? 'bg-emerald-950/60 border-emerald-700 text-emerald-300'
                     : 'bg-emerald-50 border-emerald-200 text-emerald-700'
                   : networkQuality === 'patchy'
-                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-400'
-                  : 'bg-red-500/20 border-red-500/50 text-red-400'
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-600'
+                  : 'bg-red-500/15 border-red-500/40 text-red-500'
               }`}
               title={`Connection: ${networkQuality}${
                 networkSimMode !== 'real' ? ' (Admin Simulator)' : ''
@@ -162,18 +168,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
               </span>
             </div>
 
-            {/* Download Neighborhood Map button in Normal Mode */}
+            {/* Desktop Offline Map Button */}
             {!isCrisis && (
               <button
                 type="button"
                 onClick={startDownloadOfflineMap}
                 disabled={isDownloadingMap}
-                className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-60"
-                title={
-                  offlineMapMeta
-                    ? `Cached ${offlineMapMeta.tileCount} tiles (${offlineMapMeta.estimatedMb} MB)`
-                    : 'Download local OpenStreetMap tiles for offline Crisis Mode'
-                }
+                className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 hover:bg-slate-50 text-slate-700 whitespace-nowrap cursor-pointer disabled:opacity-60"
               >
                 {isDownloadingMap ? (
                   <>
@@ -184,78 +185,107 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
                   <>
                     <Download className="w-3.5 h-3.5 text-emerald-600" />
                     <span>
-                      {offlineMapMeta ? `Map Cached (${offlineMapMeta.tileCount})` : 'Download Map'}
+                      {offlineMapMeta ? `Map (${offlineMapMeta.tileCount})` : 'Offline Map'}
                     </span>
                   </>
                 )}
               </button>
             )}
 
-            {/* Permissions Manager button */}
+            {/* Permissions Button */}
             <button
               type="button"
               onClick={() => setShowPermissionsModal(true)}
-              className={`p-2 rounded-lg border text-xs font-medium cursor-pointer flex items-center gap-1 ${
+              className={`w-9 h-9 sm:w-auto sm:px-2.5 sm:py-1.5 rounded-xl border text-xs font-semibold cursor-pointer flex items-center justify-center gap-1.5 ${
                 isCrisis
-                  ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-500'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-amber-500'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
               }`}
-              title="Device Permissions & Offline Storage Manager"
+              title="Device Permissions & Offline Storage"
+              aria-label="Permissions"
             >
-              <Sliders className="w-4 h-4" />
+              <Sliders className="w-4 h-4 shrink-0" />
               <span className="hidden xl:inline">Permissions</span>
             </button>
 
-            {/* Admin Control Panel Link */}
+            {/* Admin Link */}
             <Link
               to={isAdminRoute ? '/' : '/admin'}
-              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 ${
+              className={`w-9 h-9 sm:w-auto sm:px-2.5 sm:py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap ${
                 isAdminRoute
                   ? 'bg-indigo-600 text-white border-indigo-600'
                   : isCrisis
-                  ? 'border-zinc-700 bg-zinc-900 text-amber-400 hover:border-amber-500'
+                  ? 'border-zinc-800 bg-zinc-900 text-amber-400 hover:border-amber-500'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
               }`}
-              title="Admin Login & Live Presentation Control Panel"
+              title="Admin Control Panel"
+              aria-label="Admin"
             >
-              <Shield className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isAdminRoute ? 'App View' : 'Admin'}</span>
+              <Shield className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">{isAdminRoute ? 'App' : 'Admin'}</span>
             </Link>
 
-            {/* Auth Button (Only required in Normal Mode; optional in Crisis Mode) */}
+            {/* Sign In / Sign Out */}
             {currentUser ? (
               <button
                 type="button"
                 onClick={signOutUser}
-                className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                className={`h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                   isCrisis
-                    ? 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'
+                    ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:text-white'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
-                title={`Signed in as ${currentUser.displayName} (${currentUser.role}) — Click to sign out`}
+                title={`Signed in as ${currentUser.displayName} — Tap to sign out`}
               >
-                <span className="hidden md:inline max-w-[96px] truncate">
+                <span className="hidden sm:inline max-w-[84px] truncate">
                   {currentUser.displayName}
                 </span>
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
               </button>
             ) : (
               !isCrisis && (
                 <button
                   type="button"
                   onClick={onOpenAuth}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
+                  <LogIn className="w-3.5 h-3.5 shrink-0" />
                   <span>Sign In</span>
                 </button>
               )
             )}
           </div>
         </div>
+
+        {/* Mobile Second Row: Full-Width Thumb-Friendly Mode Switch + Live Signal Pill */}
+        <div
+          className={`md:hidden px-4 pb-2.5 pt-0.5 flex items-center gap-2 ${
+            isCrisis ? 'border-t border-zinc-900' : ''
+          }`}
+        >
+          <div className="flex-1 min-w-0">{modeSwitcher(true)}</div>
+          <div
+            className={`px-2.5 py-1.5 rounded-full text-[11px] font-semibold border flex items-center gap-1 shrink-0 ${
+              networkQuality === 'online'
+                ? isCrisis
+                  ? 'bg-emerald-950/60 border-emerald-700 text-emerald-300'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : networkQuality === 'patchy'
+                ? 'bg-amber-500/20 border-amber-500/50 text-amber-500'
+                : 'bg-red-500/20 border-red-500/50 text-red-400'
+            }`}
+          >
+            {networkQuality === 'offline' ? (
+              <WifiOff className="w-3 h-3" />
+            ) : (
+              <Wifi className="w-3 h-3" />
+            )}
+            <span className="capitalize">{networkQuality}</span>
+          </div>
+        </div>
       </header>
 
-      {/* Patchy / Slow Network Banner (Requirement 1) */}
+      {/* Patchy / Slow Network Banner */}
       {showPatchyBanner && (
         <div className="bg-amber-500 text-zinc-950 px-4 py-2.5 border-b border-amber-600">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-semibold">
@@ -267,14 +297,14 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
               <button
                 type="button"
                 onClick={() => setModeManually('crisis')}
-                className="px-3 py-1 rounded-md bg-zinc-950 text-amber-400 font-bold text-xs cursor-pointer hover:bg-zinc-900"
+                className="px-3 py-1 rounded-lg bg-zinc-950 text-amber-400 font-bold text-xs cursor-pointer"
               >
                 Switch to Crisis Mode
               </button>
               <button
                 type="button"
                 onClick={dismissPatchyBanner}
-                className="px-2 py-1 rounded-md bg-amber-600/40 text-zinc-950 text-xs cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-amber-600/40 text-zinc-950 text-xs cursor-pointer"
               >
                 Stay
               </button>
@@ -290,18 +320,17 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
             <div className="flex items-center gap-2">
               <WifiOff className="w-4 h-4 shrink-0" />
               <span>
-                OFFLINE DETECTED — Automatically running in zero-login Crisis Mode using cached PWA
-                assets &amp; local offline map.
+                OFFLINE — Running automatically in zero-login Crisis Mode with cached PWA assets.
               </span>
             </div>
             <span className="px-2 py-0.5 rounded bg-red-900 text-red-100">
-              {offlineMapMeta ? `${offlineMapMeta.tileCount} Map Tiles Ready` : 'GPS Compass Active'}
+              {offlineMapMeta ? `${offlineMapMeta.tileCount} Map Tiles Ready` : 'GPS Compass Ready'}
             </span>
           </div>
         </div>
       )}
 
-      {/* Government Disaster / Admin Area Early-Warning Banner (Requirement 2 & 3) */}
+      {/* Government Disaster / Admin Area Early-Warning Banner */}
       {activeWarningAlert && (
         <div className="bg-red-600 text-white px-4 py-3 border-b-2 border-amber-400">
           <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -322,7 +351,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
                 type="button"
                 onClick={startDownloadOfflineMap}
                 disabled={isDownloadingMap || networkQuality === 'offline'}
-                className="px-3 py-1.5 rounded-lg bg-white text-red-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:bg-red-50 disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg bg-white text-red-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
@@ -335,15 +364,15 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
                 <button
                   type="button"
                   onClick={() => setModeManually('crisis')}
-                  className="px-3 py-1.5 rounded-lg bg-amber-400 text-zinc-950 font-bold text-xs cursor-pointer hover:bg-amber-300"
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 text-zinc-950 font-bold text-xs cursor-pointer"
                 >
-                  Prepare / Crisis Mode
+                  Switch to Crisis Mode
                 </button>
               )}
               <button
                 type="button"
                 onClick={dismissWarningAlert}
-                className="px-2 py-1.5 rounded-lg bg-red-800/70 text-white text-xs cursor-pointer hover:bg-red-800"
+                className="px-2.5 py-1.5 rounded-lg bg-red-800/70 text-white text-xs cursor-pointer"
               >
                 Dismiss
               </button>

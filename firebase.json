@@ -58,14 +58,6 @@
     ],
     "rewrites": [
       {
-        "source": "/api/govt-alerts",
-        "function": "fetchGovtAlerts"
-      },
-      {
-        "source": "/api/admin/verify",
-        "function": "verifyAdminClaims"
-      },
-      {
         "source": "**",
         "destination": "/index.html"
       }

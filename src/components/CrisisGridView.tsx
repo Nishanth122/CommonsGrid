@@ -139,10 +139,10 @@ export const CrisisGridView: React.FC = () => {
   const volunteerName = currentUser?.displayName || 'Field Volunteer';
 
   return (
-    <div className="crisis-mode min-h-[calc(100vh-4rem)] bg-zinc-950 text-zinc-100 pb-24 lg:pb-10">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 pt-4 space-y-4">
+    <div className="crisis-mode min-h-[calc(100vh-4rem)] w-full overflow-x-hidden bg-zinc-950 text-zinc-100 pb-24 lg:pb-10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4 space-y-4">
         {/* Top Emergency Action Bar — Zero Login Barriers */}
-        <section className="bg-zinc-900 border-2 border-amber-500/50 rounded-2xl p-4 space-y-3">
+        <section className="bg-zinc-900 border border-amber-500/40 rounded-2xl p-4 space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -198,17 +198,17 @@ export const CrisisGridView: React.FC = () => {
           </div>
 
           {/* Two-Tap Resident Buttons: "I HAVE" (Donor) & "I NEED" (Requester) */}
-          <div className="grid grid-cols-2 gap-3 pt-1">
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
             <button
               type="button"
               onClick={() => {
                 setComposerType('need');
                 setUrgency('critical');
               }}
-              className="py-3.5 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-sm sm:text-base flex items-center justify-center gap-2 border-2 border-red-400/50 cursor-pointer"
+              className="py-3 px-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 border border-red-400/50 cursor-pointer"
             >
-              <AlertOctagon className="w-5 h-5" />
-              <span>I NEED (Request Help)</span>
+              <AlertOctagon className="w-4 h-4 shrink-0" />
+              <span>I NEED Help</span>
             </button>
             <button
               type="button"
@@ -216,10 +216,10 @@ export const CrisisGridView: React.FC = () => {
                 setComposerType('have');
                 setUrgency('standard');
               }}
-              className="py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm sm:text-base flex items-center justify-center gap-2 border-2 border-emerald-400/50 cursor-pointer"
+              className="py-3 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 border border-emerald-400/50 cursor-pointer"
             >
-              <Package className="w-5 h-5" />
-              <span>I HAVE (Share Supply)</span>
+              <Package className="w-4 h-4 shrink-0" />
+              <span>I HAVE Supply</span>
             </button>
           </div>
         </section>

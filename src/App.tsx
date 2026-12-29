@@ -13,7 +13,7 @@ const MainShell: React.FC = () => {
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   return (
-    <div className={mode === 'crisis' ? 'crisis-mode' : ''}>
+    <div className={`w-full overflow-x-hidden ${mode === 'crisis' ? 'crisis-mode' : ''}`}>
       <Navbar onOpenAuth={() => setAuthModalOpen(true)} />
 
       <Routes>

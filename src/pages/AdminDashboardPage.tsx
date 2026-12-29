@@ -215,7 +215,7 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-slate-950 text-slate-100 pb-16">
+    <div className="min-h-[calc(100vh-4rem)] w-full overflow-x-hidden bg-slate-950 text-slate-100 pb-16">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
         {/* Top Command Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
