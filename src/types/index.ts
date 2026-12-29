@@ -30,18 +30,26 @@ export type LibraryCategory =
 export type CrisisCategory = 'Power' | 'Water' | 'Medical' | 'Shelter' | 'Tools';
 export type CrisisUrgency = 'critical' | 'high' | 'standard';
 
+export type ListingMode = 'borrow' | 'sell';
+export type PaymentMethod = 'upi';
+
 export interface LibraryItem {
   id: string;
   name: string;
   category: LibraryCategory;
   crisisCategory: CrisisCategory;
+  listingMode: ListingMode;
+  paymentMethod: PaymentMethod;
+  upiId?: string;
+  upiQrDataUrl?: string; // Uploaded UPI scanner image by item owner
+  salePrice?: number;    // Used when listingMode === 'sell'
   description: string;
   ownerId: string;
   ownerName: string;
   neighborhood: string;
-  depositAmount: number;
+  depositAmount: number; // Used when listingMode === 'borrow'
   dailyFee: number;
-  status: 'available' | 'borrowed' | 'maintenance';
+  status: 'available' | 'borrowed' | 'sold' | 'maintenance';
   condition: 'Excellent' | 'Good' | 'Fair';
   lat: number;
   lng: number;
@@ -61,23 +69,61 @@ export interface ConditionLog {
   recordedBy: string;
 }
 
+export interface DisputeMessage {
+  id: string;
+  senderName: string;
+  senderRole: 'borrower' | 'owner' | 'admin';
+  text: string;
+  proposedExtraAmount?: number;
+  photoDataUrl?: string;
+  timestamp: string;
+}
+
+export interface BookingDispute {
+  id: string;
+  status: 'open' | 'agreed' | 'paid_resolved';
+  reason: string;
+  proposedExtraAmount: number;
+  agreedExtraAmount?: number;
+  extraPaymentUtr?: string;
+  messages: DisputeMessage[];
+  openedAt: string;
+  resolvedAt?: string;
+}
+
 export interface Booking {
   id: string;
   itemId: string;
   itemName: string;
+  listingMode: ListingMode;
   ownerId: string;
+  itemOwnerName?: string;
+  itemUpiId?: string;
+  itemUpiQrDataUrl?: string;
   userId: string;
   userName: string;
   startDate: string; // YYYY-MM-DD
   endDate: string;   // YYYY-MM-DD
   pickupWindow: string;
   purpose: string;
-  depositAmount: number;
-  depositStatus: 'held' | 'returned' | 'pending_inspection';
-  status: 'active' | 'reserved' | 'returned' | 'overdue';
+  depositAmount: number; // Deposit (borrow) or Sale Price (sell)
+  paymentMethod: PaymentMethod;
+  paymentStatus: 'paid' | 'pending';
+  paymentUtr?: string;
+  handoverCode: string; // 4-digit pickup verification code
+  depositStatus: 'held' | 'returned' | 'pending_inspection' | 'paid_sale';
+  status: 'confirmed_awaiting_pickup' | 'picked_up' | 'returned' | 'completed_sale' | 'disputed' | 'active' | 'reserved' | 'overdue';
   conditionLogs: ConditionLog[];
+  dispute?: BookingDispute;
   reminderSent?: boolean;
   createdAt: string;
+}
+
+export interface CrisisPinMessage {
+  id: string;
+  senderName: string;
+  text: string;
+  timestamp: string;
 }
 
 export interface CrisisPin {
@@ -93,11 +139,24 @@ export interface CrisisPin {
   contactNote?: string;
   status: 'open' | 'claimed' | 'fulfilled';
   claimedBy?: string;
+  claimedByUid?: string;
   claimedAt?: string;
+  scheduledForTime?: string; // Set when volunteer pushes task to a later comfortable time & relists it
+  lastRescheduledBy?: string;
+  messages?: CrisisPinMessage[];
   source: 'resident' | 'library_auto' | 'admin_converted' | 'bluetooth_mesh';
   libraryItemId?: string;
   createdAt: string;
   synced: boolean;
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  kind: 'volunteer' | 'booking' | 'dispute' | 'alert';
+  read: boolean;
+  createdAt: string;
 }
 
 export type DisasterType = 'Flood' | 'Power Outage' | 'Heatwave' | 'Cyclone' | 'Earthquake' | 'Severe Weather';

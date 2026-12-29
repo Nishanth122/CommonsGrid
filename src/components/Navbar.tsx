@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   AlertTriangle,
+  Bell,
   Download,
   Loader2,
   LogIn,
@@ -39,7 +40,12 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
     dismissPatchyBanner,
     activeWarningAlert,
     dismissWarningAlert,
+    notifications,
+    unreadNotificationCount,
+    markAllNotificationsRead,
   } = useCommonsGrid();
+
+  const [inboxOpen, setInboxOpen] = useState(false);
 
   const isCrisis = mode === 'crisis';
   const isAdminRoute = location.pathname.startsWith('/admin');
@@ -191,6 +197,64 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAuth }) => {
                 )}
               </button>
             )}
+
+            {/* Notification Inbox Bell (Volunteer On-My-Way, UPI Receipts, Disputes) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setInboxOpen((prev) => !prev);
+                  markAllNotificationsRead();
+                }}
+                className={`relative w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer ${
+                  isCrisis
+                    ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-amber-500'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+                title="Notifications & Messages"
+                aria-label="Notifications"
+              >
+                <Bell className="w-4 h-4 shrink-0" />
+                {unreadNotificationCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadNotificationCount}
+                  </span>
+                )}
+              </button>
+
+              {inboxOpen && (
+                <div className="fixed sm:absolute right-3 sm:right-0 top-16 sm:top-11 w-[calc(100vw-24px)] sm:w-80 bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-2xl z-50 overflow-hidden">
+                  <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between text-xs font-bold">
+                    <span>Notifications &amp; Dispatch Updates</span>
+                    <button
+                      type="button"
+                      onClick={() => setInboxOpen(false)}
+                      className="text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                    {notifications.length === 0 ? (
+                      <div className="p-5 text-center text-xs text-slate-500">
+                        No updates yet. Volunteer alerts, UPI booking confirmations, and dispute
+                        notices will appear here.
+                      </div>
+                    ) : (
+                      notifications.map((n) => (
+                        <div key={n.id} className="p-3 text-xs space-y-0.5">
+                          <div className="font-bold text-slate-900">{n.title}</div>
+                          <p className="text-slate-600 leading-snug">{n.body}</p>
+                          <div className="text-[10px] text-slate-400">
+                            {new Date(n.createdAt).toLocaleTimeString()}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Permissions Button */}
             <button

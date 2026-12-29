@@ -28,10 +28,10 @@ import {
 } from 'firebase/firestore';
 import type {
   AppMode,
+  AppNotification,
   Booking,
   ConditionLog,
   CrisisPin,
-  DisasterType,
   DisasterZone,
   GovtDisasterAlert,
   LibraryItem,
@@ -176,10 +176,31 @@ interface CommonsGridContextValue {
   bookings: Booking[];
   createBooking: (
     item: LibraryItem,
-    data: { startDate: string; endDate: string; pickupWindow: string; purpose: string }
+    data: {
+      startDate: string;
+      endDate: string;
+      pickupWindow: string;
+      purpose: string;
+      paymentUtr: string;
+    }
   ) => Promise<Booking>;
   addConditionLog: (bookingId: string, log: Omit<ConditionLog, 'id' | 'timestamp'>) => void;
   returnBooking: (bookingId: string) => void;
+  openBookingDispute: (
+    bookingId: string,
+    data: { reason: string; proposedExtraAmount: number; photoDataUrl?: string }
+  ) => void;
+  addDisputeMessage: (
+    bookingId: string,
+    data: {
+      text: string;
+      proposedExtraAmount?: number;
+      photoDataUrl?: string;
+      senderRole?: 'borrower' | 'owner' | 'admin';
+    }
+  ) => void;
+  agreeDisputePrice: (bookingId: string, agreedAmount: number) => void;
+  settleDisputeExtraPayment: (bookingId: string, utr: string) => void;
   addLibraryItem: (item: Omit<LibraryItem, 'id' | 'bookedDates'>) => void;
   updateLibraryItemStatus: (itemId: string, status: LibraryItem['status']) => void;
   deleteLibraryItem: (itemId: string) => void;
@@ -192,8 +213,18 @@ interface CommonsGridContextValue {
     pin: Omit<CrisisPin, 'id' | 'createdAt' | 'status' | 'synced'>
   ) => Promise<CrisisPin>;
   claimCrisisPin: (pinId: string, volunteerName: string) => void;
+  rescheduleAndRelistCrisisPin: (
+    pinId: string,
+    comfortableTime: string,
+    note?: string
+  ) => void;
   fulfillCrisisPin: (pinId: string) => void;
   deleteCrisisPin: (pinId: string) => void;
+
+  // In-App Notification Inbox
+  notifications: AppNotification[];
+  unreadNotificationCount: number;
+  markAllNotificationsRead: () => void;
 
   // Admin Access Management (Add / Remove Admins)
   adminEmails: string[];
@@ -298,14 +329,40 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
   );
   const [isDownloadingMap, setIsDownloadingMap] = useState(false);
 
-  // Toast notifications
+  // Toast & In-App Notification Inbox
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const toastTimer = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToastMessage(null), 4200);
+    toastTimer.current = window.setTimeout(() => setToastMessage(null), 4500);
+  }, []);
+
+  const pushNotification = useCallback(
+    (title: string, body: string, kind: AppNotification['kind']) => {
+      const entry: AppNotification = {
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title,
+        body,
+        kind,
+        read: false,
+        createdAt: new Date().toISOString(),
+      };
+      setNotifications((prev) => [entry, ...prev].slice(0, 30));
+      dispatchSystemNotification(title, body);
+    },
+    []
+  );
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const markAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   }, []);
 
   // Effective Network Quality
@@ -934,38 +991,59 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setCrisisVolunteerActive(false);
   }, []);
 
-  // Library of Things operations
+  // Library of Things operations (Borrow & Sell with UPI Payment + Pickup/Return Photos + Disputes)
   const createBooking = useCallback(
     async (
       item: LibraryItem,
-      data: { startDate: string; endDate: string; pickupWindow: string; purpose: string }
+      data: {
+        startDate: string;
+        endDate: string;
+        pickupWindow: string;
+        purpose: string;
+        paymentUtr: string;
+      }
     ): Promise<Booking> => {
       const ownerUid = currentUser?.uid || 'guest';
+      const isSell = item.listingMode === 'sell';
+      const payableAmount = isSell ? item.salePrice ?? item.depositAmount : item.depositAmount;
+      const handoverCode = String(Math.floor(1000 + Math.random() * 9000));
+
       const booking: Booking = {
         id: `bk-${Date.now()}`,
         itemId: item.id,
         itemName: sanitizeText(item.name, FIELD_LIMITS.ITEM_NAME),
+        listingMode: item.listingMode || 'borrow',
         ownerId: ownerUid,
+        itemOwnerName: item.ownerName,
+        itemUpiId: item.upiId,
+        itemUpiQrDataUrl: item.upiQrDataUrl,
         userId: ownerUid,
         userName: sanitizeText(currentUser?.displayName || 'Neighbor', FIELD_LIMITS.AUTHOR_NAME),
         startDate: data.startDate,
-        endDate: data.endDate,
+        endDate: isSell ? data.startDate : data.endDate,
         pickupWindow: sanitizeText(data.pickupWindow, 40),
-        purpose: sanitizeText(data.purpose, FIELD_LIMITS.BOOKING_PURPOSE) || 'Neighborhood household use',
-        depositAmount: item.depositAmount,
-        depositStatus: 'held',
-        status: 'active',
+        purpose:
+          sanitizeText(data.purpose, FIELD_LIMITS.BOOKING_PURPOSE) ||
+          (isSell ? 'Direct neighborhood purchase' : 'Neighborhood household use'),
+        depositAmount: payableAmount,
+        paymentMethod: 'upi',
+        paymentStatus: 'paid',
+        paymentUtr: sanitizeText(data.paymentUtr, 40),
+        handoverCode,
+        depositStatus: isSell ? 'paid_sale' : 'held',
+        status: 'confirmed_awaiting_pickup',
         conditionLogs: [],
         createdAt: new Date().toISOString(),
       };
 
-      // Generate booked date range
       const dates: string[] = [];
-      const cur = new Date(`${data.startDate}T00:00:00`);
-      const end = new Date(`${data.endDate}T00:00:00`);
-      while (cur <= end && dates.length < 30) {
-        dates.push(cur.toISOString().slice(0, 10));
-        cur.setDate(cur.getDate() + 1);
+      if (!isSell) {
+        const cur = new Date(`${data.startDate}T00:00:00`);
+        const end = new Date(`${data.endDate}T00:00:00`);
+        while (cur <= end && dates.length < 30) {
+          dates.push(cur.toISOString().slice(0, 10));
+          cur.setDate(cur.getDate() + 1);
+        }
       }
 
       setBookings((prev) => [booking, ...prev]);
@@ -974,7 +1052,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
           i.id === item.id
             ? {
                 ...i,
-                status: 'borrowed',
+                status: isSell ? 'sold' : 'borrowed',
                 bookedDates: Array.from(new Set([...i.bookedDates, ...dates])),
               }
             : i
@@ -985,10 +1063,19 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         setDoc(doc(db, 'bookings', booking.id), booking).catch(() => {});
       }
 
-      showToast(`Reserved ${item.name} — ₹${item.depositAmount} refundable deposit tracked`);
+      pushNotification(
+        isSell ? 'Purchase Confirmed (UPI Paid)' : 'Booking Confirmed (UPI Deposit Paid)',
+        `${item.name} — ₹${payableAmount} paid via UPI (Ref: ${booking.paymentUtr || 'Verified'}). Pickup Handover Code: #${handoverCode}.`,
+        'booking'
+      );
+      showToast(
+        isSell
+          ? `Purchased ${item.name} via UPI! Take a pickup photo on collection.`
+          : `Booked ${item.name} (₹${payableAmount} deposit paid). Handover Code: #${handoverCode}`
+      );
       return booking;
     },
-    [currentUser, showToast]
+    [currentUser, pushNotification, showToast]
   );
 
   const addConditionLog = useCallback(
@@ -1000,29 +1087,262 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         id: `cl-${Date.now()}`,
         timestamp: new Date().toISOString(),
       };
+
+      const targetBooking = bookings.find((b) => b.id === bookingId);
+
       setBookings((prev) =>
         prev.map((b) => {
           if (b.id !== bookingId) return b;
-          const nextDepositStatus =
-            log.phase === 'check-in'
-              ? log.condition === 'Damaged'
-                ? 'pending_inspection'
-                : 'returned'
-              : b.depositStatus;
+
+          if (log.phase === 'check-out') {
+            // Step 3: Taking pickup photo marks item as Picked Up
+            return {
+              ...b,
+              status: b.listingMode === 'sell' ? 'completed_sale' : 'picked_up',
+              conditionLogs: [...b.conditionLogs, entry],
+            };
+          }
+
+          // Step 3: Taking return / deposit-back photo
+          const isDamaged = log.condition === 'Damaged';
+          const autoDispute = isDamaged
+            ? b.dispute || {
+                id: `disp-${Date.now()}`,
+                status: 'open' as const,
+                reason: entry.notes || 'Damage reported during return inspection',
+                proposedExtraAmount: Math.min(500, Math.round(b.depositAmount * 0.25)),
+                messages: [
+                  {
+                    id: `dmsg-${Date.now()}`,
+                    senderName: entry.recordedBy,
+                    senderRole: 'borrower' as const,
+                    text: `Reported damage at return check-in: ${entry.notes}`,
+                    proposedExtraAmount: Math.min(500, Math.round(b.depositAmount * 0.25)),
+                    photoDataUrl: entry.photoDataUrl,
+                    timestamp: new Date().toISOString(),
+                  },
+                ],
+                openedAt: new Date().toISOString(),
+              }
+            : b.dispute;
+
           return {
             ...b,
-            depositStatus: nextDepositStatus,
+            status: isDamaged ? 'disputed' : 'returned',
+            depositStatus: isDamaged ? 'pending_inspection' : 'returned',
+            dispute: autoDispute,
             conditionLogs: [...b.conditionLogs, entry],
           };
         })
       );
+
+      if (log.phase === 'check-in' && log.condition !== 'Damaged' && targetBooking) {
+        setLibraryItems((prev) =>
+          prev.map((item) =>
+            item.id === targetBooking.itemId ? { ...item, status: 'available' } : item
+          )
+        );
+      }
+
+      if (log.phase === 'check-out') {
+        pushNotification(
+          'Item Marked Picked Up',
+          `Pickup photo verified for ${targetBooking?.itemName || 'your booking'}.`,
+          'booking'
+        );
+        showToast('Pickup photo saved — status marked as Picked Up!');
+      } else if (log.condition === 'Damaged') {
+        pushNotification(
+          'Damage Reported — Dispute Opened',
+          `Open the Dispute chat on ${targetBooking?.itemName || 'this booking'} to agree on repair/extra cost.`,
+          'dispute'
+        );
+        showToast('Damage noted — Dispute opened so both parties can agree on extra repair cost.');
+      } else {
+        pushNotification(
+          'Item Deposited Back & Refund Released',
+          `Return photo verified for ${targetBooking?.itemName || 'booking'}. Deposit ₹${targetBooking?.depositAmount ?? 0} marked returned.`,
+          'booking'
+        );
+        showToast('Return photo verified — marked Deposited Back & deposit released!');
+      }
+    },
+    [bookings, pushNotification, showToast]
+  );
+
+  const openBookingDispute = useCallback(
+    (
+      bookingId: string,
+      data: { reason: string; proposedExtraAmount: number; photoDataUrl?: string }
+    ) => {
+      const cleanReason = sanitizeText(data.reason, 240);
+      const amount = Math.max(0, Math.round(Number(data.proposedExtraAmount) || 0));
+      const sender = sanitizeText(currentUser?.displayName || 'Participant', FIELD_LIMITS.AUTHOR_NAME);
+      const senderRole: 'borrower' | 'owner' | 'admin' =
+        currentUser?.role === 'admin' ? 'admin' : 'borrower';
+
+      setBookings((prev) =>
+        prev.map((b) => {
+          if (b.id !== bookingId) return b;
+          return {
+            ...b,
+            status: 'disputed',
+            depositStatus: 'pending_inspection',
+            dispute: {
+              id: `disp-${Date.now()}`,
+              status: 'open',
+              reason: cleanReason,
+              proposedExtraAmount: amount,
+              messages: [
+                {
+                  id: `dmsg-${Date.now()}`,
+                  senderName: sender,
+                  senderRole,
+                  text: cleanReason,
+                  proposedExtraAmount: amount,
+                  photoDataUrl: data.photoDataUrl,
+                  timestamp: new Date().toISOString(),
+                },
+              ],
+              openedAt: new Date().toISOString(),
+            },
+          };
+        })
+      );
+      pushNotification(
+        'Dispute Opened',
+        `Damage/issue dispute opened (proposed extra: ₹${amount}). Use Dispute Chat to agree on final price.`,
+        'dispute'
+      );
+      showToast('Dispute opened — discuss & agree on a fair extra repair price.');
+    },
+    [currentUser, pushNotification, showToast]
+  );
+
+  const addDisputeMessage = useCallback(
+    (
+      bookingId: string,
+      data: {
+        text: string;
+        proposedExtraAmount?: number;
+        photoDataUrl?: string;
+        senderRole?: 'borrower' | 'owner' | 'admin';
+      }
+    ) => {
+      const cleanText = sanitizeText(data.text, 240);
+      if (!cleanText) return;
+      const proposed =
+        typeof data.proposedExtraAmount === 'number' && !Number.isNaN(data.proposedExtraAmount)
+          ? Math.max(0, Math.round(data.proposedExtraAmount))
+          : undefined;
+      const senderName = sanitizeText(
+        currentUser?.displayName || (data.senderRole === 'owner' ? 'Item Owner' : 'Borrower'),
+        FIELD_LIMITS.AUTHOR_NAME
+      );
+
+      setBookings((prev) =>
+        prev.map((b) => {
+          if (b.id !== bookingId || !b.dispute) return b;
+          return {
+            ...b,
+            dispute: {
+              ...b.dispute,
+              proposedExtraAmount:
+                proposed !== undefined ? proposed : b.dispute.proposedExtraAmount,
+              messages: [
+                ...b.dispute.messages,
+                {
+                  id: `dmsg-${Date.now()}`,
+                  senderName,
+                  senderRole: data.senderRole || (currentUser?.role === 'admin' ? 'admin' : 'borrower'),
+                  text: cleanText,
+                  proposedExtraAmount: proposed,
+                  photoDataUrl: data.photoDataUrl,
+                  timestamp: new Date().toISOString(),
+                },
+              ],
+            },
+          };
+        })
+      );
+      showToast('Dispute message sent');
+    },
+    [currentUser, showToast]
+  );
+
+  const agreeDisputePrice = useCallback(
+    (bookingId: string, agreedAmount: number) => {
+      const finalAmt = Math.max(0, Math.round(Number(agreedAmount) || 0));
+      setBookings((prev) =>
+        prev.map((b) => {
+          if (b.id !== bookingId || !b.dispute) return b;
+          return {
+            ...b,
+            dispute: {
+              ...b.dispute,
+              status: finalAmt === 0 ? 'paid_resolved' : 'agreed',
+              agreedExtraAmount: finalAmt,
+              resolvedAt: finalAmt === 0 ? new Date().toISOString() : undefined,
+              messages: [
+                ...b.dispute.messages,
+                {
+                  id: `dmsg-${Date.now()}`,
+                  senderName: currentUser?.displayName || 'Both Parties',
+                  senderRole: 'borrower',
+                  text:
+                    finalAmt === 0
+                      ? 'Both parties agreed on ₹0 extra charge. Dispute closed.'
+                      : `Agreed on ₹${finalAmt} extra repair payment via UPI.`,
+                  proposedExtraAmount: finalAmt,
+                  timestamp: new Date().toISOString(),
+                },
+              ],
+            },
+          };
+        })
+      );
       showToast(
-        log.phase === 'check-out'
-          ? 'Check-out condition photo & log saved'
-          : 'Check-in condition log saved & deposit updated'
+        finalAmt === 0
+          ? 'Dispute resolved with ₹0 extra charge!'
+          : `Agreed on ₹${finalAmt} extra payment — pay via Owner UPI QR to close dispute.`
       );
     },
-    [showToast]
+    [currentUser, showToast]
+  );
+
+  const settleDisputeExtraPayment = useCallback(
+    (bookingId: string, utr: string) => {
+      const cleanUtr = sanitizeText(utr, 40);
+      const target = bookings.find((b) => b.id === bookingId);
+      setBookings((prev) =>
+        prev.map((b) => {
+          if (b.id !== bookingId || !b.dispute) return b;
+          return {
+            ...b,
+            status: 'returned',
+            depositStatus: 'returned',
+            dispute: {
+              ...b.dispute,
+              status: 'paid_resolved',
+              extraPaymentUtr: cleanUtr,
+              resolvedAt: new Date().toISOString(),
+            },
+          };
+        })
+      );
+      if (target) {
+        setLibraryItems((prev) =>
+          prev.map((i) => (i.id === target.itemId ? { ...i, status: 'available' } : i))
+        );
+      }
+      pushNotification(
+        'Dispute Settled via UPI',
+        `Extra repair settlement (Ref: ${cleanUtr}) recorded and item returned.`,
+        'dispute'
+      );
+      showToast('Extra payment confirmed via UPI — Dispute resolved!');
+    },
+    [bookings, pushNotification, showToast]
   );
 
   const returnBooking = useCallback(
@@ -1226,23 +1546,52 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const claimCrisisPin = useCallback(
     (pinId: string, volunteerName: string) => {
       const claimedAt = new Date().toISOString();
+      const volUid = currentUser?.uid || 'crisis-volunteer';
+      const cleanName = sanitizeText(volunteerName, FIELD_LIMITS.AUTHOR_NAME) || 'Field Volunteer';
+      const onMyWayMsg = {
+        id: `pmsg-${Date.now()}`,
+        senderName: cleanName,
+        text: `🚚 ${cleanName} accepted this task and is ON THEIR WAY!`,
+        timestamp: claimedAt,
+      };
+      const targetPin = effectiveCrisisPins.find((p) => p.id === pinId);
+
       setRawCrisisPins((prev) => {
         const exists = prev.some((p) => p.id === pinId);
         if (exists) {
           return prev.map((p) =>
-            p.id === pinId ? { ...p, status: 'claimed', claimedBy: volunteerName, claimedAt } : p
+            p.id === pinId
+              ? {
+                  ...p,
+                  status: 'claimed',
+                  claimedBy: cleanName,
+                  claimedByUid: volUid,
+                  claimedAt,
+                  scheduledForTime: undefined,
+                  messages: [...(p.messages || []), onMyWayMsg],
+                }
+              : p
           );
         }
-        // If claiming an auto-converted Library item, materialize it in rawCrisisPins
         const autoPin = effectiveCrisisPins.find((p) => p.id === pinId);
         if (!autoPin) return prev;
-        return [{ ...autoPin, status: 'claimed', claimedBy: volunteerName, claimedAt }, ...prev];
+        return [
+          {
+            ...autoPin,
+            status: 'claimed',
+            claimedBy: cleanName,
+            claimedByUid: volUid,
+            claimedAt,
+            messages: [...(autoPin.messages || []), onMyWayMsg],
+          },
+          ...prev,
+        ];
       });
 
       if (isFirebaseConfigured && db && networkQuality !== 'offline') {
         updateDoc(doc(db, 'crisisPins', pinId), {
           status: 'claimed',
-          claimedBy: volunteerName,
+          claimedBy: cleanName,
           claimedAt,
         }).catch(() => {});
       }
@@ -1250,15 +1599,74 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       if (isNativeApp && networkQuality === 'offline') {
         bluetoothMeshEngine.createAndQueueMessage({
           kind: 'volunteer_claim',
-          senderName: volunteerName,
-          body: `Volunteer ${volunteerName} claimed dispatch pin ${pinId}`,
+          senderName: cleanName,
+          body: `${cleanName} is on their way for pin ${pinId}`,
           targetPinId: pinId,
         });
       }
 
-      showToast(`Dispatch claimed by ${volunteerName} — shortest path locked`);
+      pushNotification(
+        '🚚 Volunteer On Their Way!',
+        `${cleanName} accepted "${targetPin?.title || 'Emergency Request'}" and is heading over now.`,
+        'volunteer'
+      );
+      showToast(`Sent "On my way!" message to requester — shortest path locked.`);
     },
-    [effectiveCrisisPins, networkQuality, isNativeApp, showToast]
+    [currentUser, effectiveCrisisPins, networkQuality, isNativeApp, pushNotification, showToast]
+  );
+
+  // Requirement 4: Volunteer pushes unavailable task to a later comfortable time ->
+  // unassigns from volunteer's active tasks (becomes empty) & relists in Open Tasks Menu with the new time!
+  const rescheduleAndRelistCrisisPin = useCallback(
+    (pinId: string, comfortableTime: string, note?: string) => {
+      const cleanTime = sanitizeText(comfortableTime, 40);
+      const cleanNote = note ? sanitizeText(note, 140) : '';
+      const volName = sanitizeText(currentUser?.displayName || 'Field Volunteer', FIELD_LIMITS.AUTHOR_NAME);
+      const ts = new Date().toISOString();
+      const targetPin = effectiveCrisisPins.find((p) => p.id === pinId);
+
+      const relistMsg = {
+        id: `pmsg-${Date.now()}`,
+        senderName: volName,
+        text: `🕒 Not available right now — pushed to ${cleanTime} & relisted in Open Tasks.${
+          cleanNote ? ` Note: ${cleanNote}` : ''
+        }`,
+        timestamp: ts,
+      };
+
+      setRawCrisisPins((prev) =>
+        prev.map((p) =>
+          p.id === pinId
+            ? {
+                ...p,
+                status: 'open',
+                claimedBy: undefined,
+                claimedByUid: undefined,
+                claimedAt: undefined,
+                scheduledForTime: cleanTime,
+                lastRescheduledBy: volName,
+                messages: [...(p.messages || []), relistMsg],
+              }
+            : p
+        )
+      );
+
+      if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+        updateDoc(doc(db, 'crisisPins', pinId), {
+          status: 'open',
+          claimedBy: '',
+          scheduledForTime: cleanTime,
+        }).catch(() => {});
+      }
+
+      pushNotification(
+        '🕒 Task Rescheduled & Relisted',
+        `"${targetPin?.title || 'Task'}" pushed to ${cleanTime} and relisted in Open Tasks so another volunteer can pick it up.`,
+        'volunteer'
+      );
+      showToast(`Task pushed to ${cleanTime}, removed from your active tasks, and relisted in Open Tasks.`);
+    },
+    [currentUser, effectiveCrisisPins, networkQuality, pushNotification, showToast]
   );
 
   const fulfillCrisisPin = useCallback(
@@ -1528,6 +1936,10 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     createBooking,
     addConditionLog,
     returnBooking,
+    openBookingDispute,
+    addDisputeMessage,
+    agreeDisputePrice,
+    settleDisputeExtraPayment,
     addLibraryItem,
     updateLibraryItemStatus,
     deleteLibraryItem,
@@ -1536,8 +1948,12 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     effectiveCrisisPins,
     addCrisisPin,
     claimCrisisPin,
+    rescheduleAndRelistCrisisPin,
     fulfillCrisisPin,
     deleteCrisisPin,
+    notifications,
+    unreadNotificationCount,
+    markAllNotificationsRead,
     adminEmails,
     grantAdminAccess,
     revokeAdminAccess,

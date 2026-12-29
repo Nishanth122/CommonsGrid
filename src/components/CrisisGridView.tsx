@@ -4,6 +4,7 @@ import {
   BatteryCharging,
   Bluetooth,
   CheckCircle2,
+  Clock,
   Compass,
   Droplets,
   HandHeart,
@@ -12,6 +13,7 @@ import {
   List,
   LocateFixed,
   Map as MapIcon,
+  MessageSquare,
   Navigation,
   Package,
   PlusCircle,
@@ -49,12 +51,20 @@ export const CrisisGridView: React.FC = () => {
     deactivateCrisisVolunteer,
     addCrisisPin,
     claimCrisisPin,
+    rescheduleAndRelistCrisisPin,
     fulfillCrisisPin,
   } = useCommonsGrid();
 
   const [mobileTab, setMobileTab] = useState<'map' | 'feed' | 'post' | 'compass' | 'mesh'>('map');
+  const [dispatchTab, setDispatchTab] = useState<'open' | 'my_tasks'>('open');
   const [filterType, setFilterType] = useState<'all' | 'need' | 'have' | 'library'>('all');
   const [selectedNeedId, setSelectedNeedId] = useState<string | null>(null);
+
+  // Requirement 4: Push-to-Later Time Reschedule Modal state
+  const [reschedulePinId, setReschedulePinId] = useState<string | null>(null);
+  const [rescheduleSlot, setRescheduleSlot] = useState('In 1 hour');
+  const [rescheduleCustomTime, setRescheduleCustomTime] = useState('');
+  const [rescheduleNote, setRescheduleNote] = useState('');
 
   // Two-Tap "I HAVE" / "I NEED" modal state (zero login barrier)
   const [composerType, setComposerType] = useState<'have' | 'need' | null>(null);
@@ -137,6 +147,37 @@ export const CrisisGridView: React.FC = () => {
   };
 
   const volunteerName = currentUser?.displayName || 'Field Volunteer';
+  const volunteerUid = currentUser?.uid || 'crisis-volunteer';
+
+  const openTaskPairs = useMemo(
+    () => dispatchPairs.filter((p) => p.needPin.status === 'open'),
+    [dispatchPairs]
+  );
+
+  const myActiveTaskPairs = useMemo(
+    () =>
+      dispatchPairs.filter(
+        (p) =>
+          p.needPin.status === 'claimed' &&
+          (p.needPin.claimedByUid === volunteerUid || p.needPin.claimedBy === volunteerName)
+      ),
+    [dispatchPairs, volunteerUid, volunteerName]
+  );
+
+  const displayedDispatchPairs = dispatchTab === 'my_tasks' ? myActiveTaskPairs : openTaskPairs;
+
+  const handleConfirmReschedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reschedulePinId) return;
+    const chosenTime = rescheduleCustomTime.trim()
+      ? `Today ${rescheduleCustomTime.trim()}`
+      : rescheduleSlot;
+    rescheduleAndRelistCrisisPin(reschedulePinId, chosenTime, rescheduleNote);
+    setReschedulePinId(null);
+    setRescheduleCustomTime('');
+    setRescheduleNote('');
+    setDispatchTab('open');
+  };
 
   return (
     <div className="crisis-mode min-h-[calc(100vh-4rem)] w-full overflow-x-hidden bg-zinc-950 text-zinc-100 pb-24 lg:pb-10">
@@ -262,21 +303,60 @@ export const CrisisGridView: React.FC = () => {
               mobileTab !== 'feed' ? 'hidden lg:block' : 'block'
             }`}
           >
-            {/* Shortest-Path Priority Queue (Volunteer Dispatch) */}
+            {/* Shortest-Path Priority Queue (Volunteer Dispatch: Open Tasks vs My Active Tasks) */}
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Navigation className="w-4 h-4 text-amber-400" />
                   <h2 className="font-bold text-sm text-amber-400 uppercase tracking-wide">
-                    Shortest-Path Dispatch Queue ({dispatchPairs.length})
+                    Volunteer Dispatch
                   </h2>
                 </div>
-                <span className="text-[10px] text-zinc-400">Urgency + Distance Ranked</span>
+                <div className="inline-flex bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setDispatchTab('open')}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                      dispatchTab === 'open'
+                        ? 'bg-amber-500 text-zinc-950'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Open Tasks ({openTaskPairs.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDispatchTab('my_tasks')}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                      dispatchTab === 'my_tasks'
+                        ? 'bg-emerald-500 text-zinc-950'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    My Tasks ({myActiveTaskPairs.length})
+                  </button>
+                </div>
               </div>
 
-              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-                {dispatchPairs.map((pair) => {
+              <div className="space-y-2.5 max-h-[390px] overflow-y-auto pr-1">
+                {displayedDispatchPairs.length === 0 && (
+                  <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-5 text-center text-xs text-zinc-400 space-y-1">
+                    <div className="font-bold text-zinc-200">
+                      {dispatchTab === 'my_tasks'
+                        ? 'Your Active Tasks list is empty'
+                        : 'No open tasks in queue right now'}
+                    </div>
+                    <p>
+                      {dispatchTab === 'my_tasks'
+                        ? 'Accept a task from Open Tasks to notify the requester you are on your way, or push any unavailable task to a later time.'
+                        : 'New emergency requests or rescheduled tasks will appear here immediately.'}
+                    </p>
+                  </div>
+                )}
+
+                {displayedDispatchPairs.map((pair) => {
                   const isSelected = activeRoutePair?.needPin.id === pair.needPin.id;
+                  const latestMsgs = (pair.needPin.messages || []).slice(-2);
                   return (
                     <div
                       key={pair.needPin.id}
@@ -303,9 +383,15 @@ export const CrisisGridView: React.FC = () => {
                           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200">
                             {pair.needPin.category}
                           </span>
+                          {pair.needPin.scheduledForTime && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-300 flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              Pushed to: {pair.needPin.scheduledForTime}
+                            </span>
+                          )}
                           {pair.needPin.status === 'claimed' && (
                             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-900 text-emerald-300">
-                              Claimed: {pair.needPin.claimedBy}
+                              On the way: {pair.needPin.claimedBy}
                             </span>
                           )}
                         </div>
@@ -325,37 +411,77 @@ export const CrisisGridView: React.FC = () => {
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between pt-1">
+                      {/* Live Volunteer Status Messages ("On my way!" / Rescheduled) */}
+                      {latestMsgs.length > 0 && (
+                        <div className="space-y-1">
+                          {latestMsgs.map((m) => (
+                            <div
+                              key={m.id}
+                              className="text-[11px] bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-200 flex items-start gap-1.5"
+                            >
+                              <MessageSquare className="w-3 h-3 text-amber-400 shrink-0 mt-0.5" />
+                              <span>{m.text}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                         <span className="text-[11px] text-zinc-400">
-                          {pair.needPin.authorName} · Bearing {Math.round(pair.bearingDeg)}°{' '}
+                          {pair.needPin.authorName} · {Math.round(pair.bearingDeg)}°{' '}
                           {pair.cardinal}
                         </span>
-                        <div className="flex gap-1.5">
+                        <div className="flex flex-wrap gap-1.5">
                           {pair.needPin.status === 'open' && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!crisisVolunteerActive) activateCrisisVolunteer();
-                                claimCrisisPin(pair.needPin.id, volunteerName);
-                                setSelectedNeedId(pair.needPin.id);
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-amber-500 text-zinc-950 font-black text-[11px] cursor-pointer"
-                            >
-                              Claim &amp; Route
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!crisisVolunteerActive) activateCrisisVolunteer();
+                                  claimCrisisPin(pair.needPin.id, volunteerName);
+                                  setSelectedNeedId(pair.needPin.id);
+                                  setDispatchTab('my_tasks');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-[11px] cursor-pointer"
+                              >
+                                Accept · On My Way
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setReschedulePinId(pair.needPin.id);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-bold text-[11px] cursor-pointer"
+                              >
+                                Push Later
+                              </button>
+                            </>
                           )}
                           {pair.needPin.status === 'claimed' && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                fulfillCrisisPin(pair.needPin.id);
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] cursor-pointer"
-                            >
-                              Mark Delivered
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setReschedulePinId(pair.needPin.id);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-amber-500/40 text-amber-300 font-bold text-[11px] cursor-pointer"
+                              >
+                                Not Available · Push Later
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  fulfillCrisisPin(pair.needPin.id);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] cursor-pointer"
+                              >
+                                Mark Delivered
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -650,6 +776,100 @@ export const CrisisGridView: React.FC = () => {
               >
                 Broadcast to Emergency Grid
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Requirement 4: Volunteer Push-to-Later Time & Auto-Relist Modal */}
+      {reschedulePinId && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-zinc-900 border-2 border-amber-500/60 rounded-2xl max-w-md w-full overflow-hidden text-zinc-100">
+            <div className="px-5 py-4 bg-amber-500 text-zinc-950 flex items-center justify-between">
+              <div>
+                <h2 className="font-black text-base uppercase">
+                  Not Available? Push to Later Time
+                </h2>
+                <p className="text-[11px] font-semibold opacity-90">
+                  Clears your Active Tasks &amp; relists this task in Open Tasks with the new time
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReschedulePinId(null)}
+                className="p-1.5 rounded-lg hover:bg-black/15 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmReschedule} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase text-zinc-400 mb-2">
+                  Pick a Comfortable Time
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {['In 30 mins', 'In 1 hour', 'In 2 hours', 'This Evening (6 PM)'].map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => {
+                        setRescheduleSlot(slot);
+                        setRescheduleCustomTime('');
+                      }}
+                      className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer ${
+                        rescheduleSlot === slot && !rescheduleCustomTime
+                          ? 'bg-amber-500 text-zinc-950 border-amber-500'
+                          : 'bg-zinc-950 text-zinc-300 border-zinc-800'
+                      }`}
+                    >
+                      {slot}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-zinc-300 mb-1">
+                  Or choose exact clock time
+                </label>
+                <input
+                  type="time"
+                  value={rescheduleCustomTime}
+                  onChange={(e) => setRescheduleCustomTime(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-700 text-sm text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-zinc-300 mb-1">
+                  Optional note for requester / next volunteer
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={rescheduleNote}
+                  onChange={(e) => setRescheduleNote(e.target.value)}
+                  placeholder="e.g., Stuck at roadblock, free after 4 PM"
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-700 text-xs text-white"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReschedulePinId(null)}
+                  className="px-4 py-2 rounded-xl bg-zinc-800 text-zinc-300 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-black cursor-pointer"
+                >
+                  Push Time &amp; Relist Task
+                </button>
+              </div>
             </form>
           </div>
         </div>

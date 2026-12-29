@@ -6,8 +6,6 @@ import type {
   UserProfile,
 } from '../types';
 
-// Default center: Bengaluru neighborhood (Indiranagar / Koramangala corridor)
-// Automatically overridden once user grants GPS permission.
 export const DEFAULT_CENTER = {
   lat: 12.9716,
   lng: 77.5946,
@@ -27,6 +25,9 @@ export const INITIAL_LIBRARY_ITEMS: LibraryItem[] = [
     name: 'DeWalt 20V Cordless Power Drill Kit',
     category: 'Power Tools',
     crisisCategory: 'Tools',
+    listingMode: 'borrow',
+    paymentMethod: 'upi',
+    upiId: 'indiranagar.toolcoop@okaxis',
     description:
       'Brushless 20V cordless hammer drill with two 5Ah lithium batteries, rapid charger, and 40-piece masonry & wood bit set.',
     ownerId: 'demo-admin-1',
@@ -47,6 +48,9 @@ export const INITIAL_LIBRARY_ITEMS: LibraryItem[] = [
     name: '16ft Fiberglass Extension Ladder',
     category: 'Home & Ladders',
     crisisCategory: 'Tools',
+    listingMode: 'borrow',
+    paymentMethod: 'upi',
+    upiId: 'koramangala.shed@okhdfcbank',
     description:
       'Non-conductive Type IA heavy-duty fiberglass ladder rated for 136 kg. Ideal for roof repairs, gutter clearing, or emergency access.',
     ownerId: 'demo-admin-1',
@@ -67,6 +71,9 @@ export const INITIAL_LIBRARY_ITEMS: LibraryItem[] = [
     name: 'Singer Heavy-Duty Sewing Machine',
     category: 'Crafting & Sewing',
     crisisCategory: 'Shelter',
+    listingMode: 'borrow',
+    paymentMethod: 'upi',
+    upiId: 'jayanagar.makers@okicici',
     description:
       'High-speed metal-frame sewing machine with 32 built-in stitches. Handles denim, canvas tarps, tents, and clothing alterations.',
     ownerId: 'demo-admin-1',
@@ -87,6 +94,9 @@ export const INITIAL_LIBRARY_ITEMS: LibraryItem[] = [
     name: 'Omron Digital Blood Pressure Monitor',
     category: 'Medical & Mobility',
     crisisCategory: 'Medical',
+    listingMode: 'borrow',
+    paymentMethod: 'upi',
+    upiId: 'hsrcare.locker@oksbi',
     description:
       'Clinically validated upper-arm automatic BP monitor with irregular heartbeat detection, wide-range cuff, and AA battery backup.',
     ownerId: 'demo-admin-1',
@@ -107,6 +117,9 @@ export const INITIAL_LIBRARY_ITEMS: LibraryItem[] = [
     name: 'Lightweight Folding Transit Wheelchair',
     category: 'Medical & Mobility',
     crisisCategory: 'Medical',
+    listingMode: 'borrow',
+    paymentMethod: 'upi',
+    upiId: 'malleshwaram.civic@okaxis',
     description:
       'Aluminum foldable wheelchair with hand brakes, cushioned seat, and swing-away footrests for temporary recovery or evacuation assistance.',
     ownerId: 'demo-admin-1',
@@ -127,6 +140,9 @@ export const INITIAL_LIBRARY_ITEMS: LibraryItem[] = [
     name: 'Stackable Event Chairs (Set of 10)',
     category: 'Events & Seating',
     crisisCategory: 'Shelter',
+    listingMode: 'borrow',
+    paymentMethod: 'upi',
+    upiId: 'ulsoor.hall@okicici',
     description:
       'Weather-resistant molded folding chairs with steel legs. Great for neighborhood meetings, family functions, or relief camp seating.',
     ownerId: 'demo-admin-1',
@@ -147,26 +163,33 @@ export const INITIAL_LIBRARY_ITEMS: LibraryItem[] = [
     name: 'Foldable Ergonomic Study Desk & Lamp',
     category: 'Study & Work',
     crisisCategory: 'Shelter',
+    listingMode: 'sell',
+    paymentMethod: 'upi',
+    upiId: 'frazertown.share@okhdfcbank',
+    salePrice: 1850,
     description:
-      'Compact steel-and-bamboo folding study desk paired with a USB-rechargeable LED desk lamp for students or remote work setups.',
+      'Pre-loved compact steel-and-bamboo folding study desk paired with a USB-rechargeable LED desk lamp. Priced for quick neighborhood resale.',
     ownerId: 'demo-admin-1',
     ownerName: 'Frazer Town ShareHub',
     neighborhood: 'Frazer Town',
-    depositAmount: 600,
+    depositAmount: 1850,
     dailyFee: 0,
-    status: 'borrowed',
+    status: 'available',
     condition: 'Excellent',
     lat: 12.9972,
     lng: 77.6147,
     imageIcon: 'lamp-desk',
-    specs: ['100x50 cm Surface', 'Folds in 10s', 'USB LED Lamp', '40 kg Load'],
-    bookedDates: [fmt(-2), fmt(-1), fmt(0), fmt(1)],
+    specs: ['100x50 cm Surface', 'Folds in 10s', 'USB LED Lamp', 'For Sale (UPI)'],
+    bookedDates: [],
   },
   {
     id: 'lib-solar-08',
     name: 'EcoFlow 512Wh Portable Solar Power Station',
     category: 'Emergency & Power',
     crisisCategory: 'Power',
+    listingMode: 'borrow',
+    paymentMethod: 'upi',
+    upiId: 'richmond.resilience@oksbi',
     description:
       'LiFePO4 battery station with 2x AC outlets, 100W USB-C PD, and foldable 110W solar panel. Keeps CPAPs, routers, and phones running.',
     ownerId: 'demo-admin-1',
@@ -187,52 +210,28 @@ export const INITIAL_LIBRARY_ITEMS: LibraryItem[] = [
     name: 'Gravity Micro-Filtration Water Purifier (12L)',
     category: 'Emergency & Power',
     crisisCategory: 'Water',
+    listingMode: 'sell',
+    paymentMethod: 'upi',
+    upiId: 'domlur.commons@okaxis',
+    salePrice: 1400,
     description:
-      'Electricity-free 0.1-micron hollow-fiber gravity filter producing 12L/hr of safe drinking water for camps or municipal line outages.',
+      'Brand-new surplus electricity-free 0.1-micron hollow-fiber gravity filter producing 12L/hr of safe drinking water.',
     ownerId: 'demo-admin-1',
     ownerName: 'Domlur Commons Hub',
     neighborhood: 'Domlur Flyover East',
-    depositAmount: 900,
+    depositAmount: 1400,
     dailyFee: 0,
     status: 'available',
     condition: 'Excellent',
     lat: 12.9609,
     lng: 77.6387,
     imageIcon: 'droplets',
-    specs: ['Zero Power Needed', '0.1 Micron Filter', '12L Tank', 'Spare Cartridge'],
+    specs: ['Zero Power Needed', '0.1 Micron Filter', '12L Tank', 'For Sale (UPI)'],
     bookedDates: [],
   },
 ];
 
-export const INITIAL_BOOKINGS: Booking[] = [
-  {
-    id: 'bk-101',
-    itemId: 'lib-desk-07',
-    itemName: 'Foldable Ergonomic Study Desk & Lamp',
-    ownerId: 'demo-resident-1',
-    userId: 'demo-resident-1',
-    userName: 'Aarav Sharma',
-    startDate: fmt(-2),
-    endDate: fmt(1),
-    pickupWindow: '10:00 AM - 12:00 PM',
-    purpose: 'Exam preparation week at home',
-    depositAmount: 600,
-    depositStatus: 'held',
-    status: 'active',
-    conditionLogs: [
-      {
-        id: 'cl-1',
-        phase: 'check-out',
-        timestamp: new Date(Date.now() - 2 * 86400000).toISOString(),
-        condition: 'Excellent',
-        notes: 'Desk hinges solid, USB lamp fully charged.',
-        recordedBy: 'Aarav Sharma',
-      },
-    ],
-    reminderSent: false,
-    createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
-  },
-];
+export const INITIAL_BOOKINGS: Booking[] = [];
 
 export const INITIAL_VOLUNTEERS: UserProfile[] = [
   {
@@ -285,6 +284,7 @@ export const INITIAL_CRISIS_PINS: CrisisPin[] = [
     contactNote: 'Ground floor gate unlocked, call bell offline',
     status: 'open',
     source: 'resident',
+    messages: [],
     createdAt: new Date(Date.now() - 18 * 60000).toISOString(),
     synced: true,
   },
@@ -302,6 +302,7 @@ export const INITIAL_CRISIS_PINS: CrisisPin[] = [
     contactNote: 'Near Shantiniketan Layout gate',
     status: 'open',
     source: 'resident',
+    messages: [],
     createdAt: new Date(Date.now() - 34 * 60000).toISOString(),
     synced: true,
   },
@@ -318,6 +319,7 @@ export const INITIAL_CRISIS_PINS: CrisisPin[] = [
     contactNote: '2nd Floor, Green View',
     status: 'open',
     source: 'resident',
+    messages: [],
     createdAt: new Date(Date.now() - 12 * 60000).toISOString(),
     synced: true,
   },
@@ -334,6 +336,7 @@ export const INITIAL_CRISIS_PINS: CrisisPin[] = [
     contactNote: 'Available until 10 PM',
     status: 'open',
     source: 'resident',
+    messages: [],
     createdAt: new Date(Date.now() - 40 * 60000).toISOString(),
     synced: true,
   },
@@ -350,12 +353,17 @@ export const INITIAL_CRISIS_PINS: CrisisPin[] = [
     contactNote: 'Pets welcome on ground veranda',
     status: 'open',
     source: 'resident',
+    messages: [],
     createdAt: new Date(Date.now() - 55 * 60000).toISOString(),
     synced: true,
   },
 ];
 
-export function createMockSachetAlert(lat: number, lng: number, areaDesc = 'Your District / Urban Ward'): GovtDisasterAlert {
+export function createMockSachetAlert(
+  lat: number,
+  lng: number,
+  areaDesc = 'Your District / Urban Ward'
+): GovtDisasterAlert {
   const now = Date.now();
   return {
     id: `sachet-sim-${now}`,
