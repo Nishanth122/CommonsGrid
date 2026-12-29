@@ -22,6 +22,26 @@
   scrollbar-width: none;
 }
 
+/* Visible sleek horizontal scrollbar for category chips */
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 #e2e8f0;
+}
+
+.thin-scrollbar::-webkit-scrollbar {
+  height: 6px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: #e2e8f0;
+  border-radius: 9999px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 9999px;
+}
+
 /* Crisis Mode enforces zero heavy animations for battery & low-end emergency devices */
 .crisis-mode *,
 .crisis-mode *::before,

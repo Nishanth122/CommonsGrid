@@ -4,7 +4,8 @@ declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<{ url: string; revision?: string | null }>;
 };
 
-const APP_CACHE = 'commonsgrid-app-shell-v1';
+// Bumped cache version automatically purges stale v1 mobile shells on update
+const APP_CACHE = 'commonsgrid-app-shell-v2';
 const OSM_TILE_CACHE = 'commonsgrid-osm-tiles-v1';
 const GOVT_ALERTS_CACHE = 'commonsgrid-govt-alerts-v1';
 
@@ -46,7 +47,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. OpenStreetMap Tiles -> CacheFirst (serves offline neighborhood maps cleanly!)
+  // 1. OpenStreetMap Tiles -> CacheFirst (serves downloaded offline maps with zero internet)
   if (/^[abc]\.tile\.openstreetmap\.org$/i.test(url.hostname)) {
     event.respondWith(
       caches.open(OSM_TILE_CACHE).then(async (cache) => {
@@ -86,23 +87,38 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Same-origin SPA navigation & static assets -> CacheFirst / Network fallback + index.html fallback
+  // 3. Same-origin HTML navigation -> NetworkFirst (always gets latest deployed UI online, falls back to cache offline)
+  if (url.origin === self.location.origin && request.mode === 'navigate') {
+    event.respondWith(
+      caches.open(APP_CACHE).then(async (cache) => {
+        try {
+          const networkRes = await fetch(request, { cache: 'no-cache' });
+          if (networkRes.ok) {
+            cache.put('/index.html', networkRes.clone());
+          }
+          return networkRes;
+        } catch {
+          const cached = (await cache.match('/index.html')) || (await caches.match('/index.html'));
+          return cached || new Response('Offline', { status: 503 });
+        }
+      })
+    );
+    return;
+  }
+
+  // 4. Same-origin hashed static assets -> CacheFirst with network fill
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(request).then(async (cached) => {
         if (cached) return cached;
         try {
           const networkRes = await fetch(request);
-          if (networkRes.ok && request.destination !== '') {
+          if (networkRes.ok) {
             const cache = await caches.open(APP_CACHE);
             cache.put(request, networkRes.clone());
           }
           return networkRes;
         } catch {
-          if (request.mode === 'navigate') {
-            const fallback = await caches.match('/index.html');
-            if (fallback) return fallback;
-          }
           return new Response('Offline', { status: 503 });
         }
       })

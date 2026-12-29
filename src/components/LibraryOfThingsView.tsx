@@ -140,12 +140,21 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
     });
   }, [libraryItems, selectedCategory, availabilityFilter, searchQuery]);
 
+  // Only show bookings belonging to the signed-in user (never show sample bookings when logged out)
+  const myBookings = useMemo(() => {
+    if (!currentUser) return [];
+    if (currentUser.role === 'admin') return bookings;
+    return bookings.filter(
+      (b) => b.ownerId === currentUser.uid || b.userId === currentUser.uid
+    );
+  }, [bookings, currentUser]);
+
   const totalHeldDeposits = useMemo(
     () =>
-      bookings
+      myBookings
         .filter((b) => b.depositStatus === 'held')
         .reduce((acc, b) => acc + b.depositAmount, 0),
-    [bookings]
+    [myBookings]
   );
 
   const next14Days = useMemo(() => {
@@ -345,17 +354,20 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                     : 'bg-emerald-100 text-emerald-800'
                 }`}
               >
-                {bookings.length}
+                {myBookings.length}
               </span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 px-3 py-2 rounded-xl shadow-2xs">
-            <Wallet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>
-              Refundable Deposits Held: <strong className="text-slate-900">₹{totalHeldDeposits}</strong>
-            </span>
-          </div>
+          {currentUser && (
+            <div className="flex items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 px-3 py-2 rounded-xl shadow-2xs">
+              <Wallet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>
+                Refundable Deposits Held:{' '}
+                <strong className="text-slate-900">₹{totalHeldDeposits}</strong>
+              </span>
+            </div>
+          )}
         </div>
 
         {activeTab === 'catalog' ? (
@@ -373,21 +385,27 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                 />
               </div>
 
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4">
-                {CATEGORIES.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
-                      selectedCategory === cat
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                  <span>Browse Categories</span>
+                  <span className="text-slate-400">Scroll →</span>
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto thin-scrollbar pb-2.5">
+                  {CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
+                        selectedCategory === cat
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -544,7 +562,42 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
         ) : (
           /* Bookings, Deposits, Condition Photo Logs & Automated Return Reminders */
           <div className="space-y-4">
-            {bookings.map((booking) => (
+            {!currentUser ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 sm:p-10 text-center space-y-3 shadow-2xs">
+                <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center mx-auto">
+                  <Calendar className="w-6 h-6" />
+                </div>
+                <h3 className="font-bold text-base text-slate-900">
+                  Sign in to see your bookings
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-500 max-w-sm mx-auto">
+                  Track your reserved neighborhood items, refundable deposits, return reminders, and
+                  condition photo logs once you sign in.
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Sign In / Sign Up
+                </button>
+              </div>
+            ) : myBookings.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2 shadow-2xs">
+                <h3 className="font-bold text-base text-slate-900">No bookings yet</h3>
+                <p className="text-xs text-slate-500">
+                  Browse the catalog to reserve any available neighborhood tool or medical item.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('catalog')}
+                  className="mt-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  Browse Catalog
+                </button>
+              </div>
+            ) : (
+              myBookings.map((booking) => (
               <div
                 key={booking.id}
                 className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4"
@@ -653,7 +706,8 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                   </div>
                 )}
               </div>
-            ))}
+            ))
+            )}
           </div>
         )}
       </div>

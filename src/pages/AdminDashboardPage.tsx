@@ -35,6 +35,7 @@ export const AdminDashboardPage: React.FC = () => {
     currentUser,
     isAdmin,
     signInEmail,
+    signInGoogle,
     signInDemoAccount,
     userLocation,
     effectiveCrisisPins,
@@ -159,6 +160,20 @@ export const AdminDashboardPage: React.FC = () => {
               Sign In to Admin Dashboard
             </button>
           </form>
+
+          {isFirebaseConfigured && (
+            <button
+              type="button"
+              onClick={async () => {
+                setAuthError(null);
+                const res = await signInGoogle();
+                if (!res.ok) setAuthError(res.error || 'Google Sign-In failed');
+              }}
+              className="w-full py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+            >
+              Sign In with Google (Admin)
+            </button>
+          )}
 
           {!isFirebaseConfigured ? (
             <div className="pt-3 border-t border-slate-800 space-y-2">
