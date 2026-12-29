@@ -103,7 +103,8 @@ service cloud.firestore {
           'pickupAddress', 'pickupLat', 'pickupLng', 'fulfillmentMethod',
           'deliveryAddress', 'deliveryLat', 'deliveryLng', 'deliveryStatus',
           'assignedVolunteerName', 'assignedVolunteerUid', 'deliveryScheduledFor',
-          'deliveryMessages', 'itemUpiId', 'itemUpiQrDataUrl', 'userId', 'userName',
+          'deliveryMessages', 'volunteerPickupProof', 'volunteerDropoffProof',
+          'itemUpiId', 'itemUpiQrDataUrl', 'userId', 'userName',
           'startDate', 'endDate', 'pickupWindow', 'purpose',
           'depositAmount', 'paymentMethod', 'paymentStatus', 'paymentUtr',
           'handoverCode', 'depositStatus', 'status', 'conditionLogs',
@@ -112,14 +113,19 @@ service cloud.firestore {
         && validString(request.resource.data.itemName, 2, 120)
         && validString(request.resource.data.purpose, 1, 240)
         && request.resource.data.depositStatus == 'held'
-        && request.resource.data.status in ['active', 'reserved'];
+        && request.resource.data.status in [
+          'active', 'reserved', 'confirmed_awaiting_pickup', 'picked_up'
+        ];
 
       allow update: if isAdmin() || (
         isSignedIn()
         && resource.data.ownerId == request.auth.uid
         && request.resource.data.ownerId == resource.data.ownerId
         && request.resource.data.depositAmount == resource.data.depositAmount
-        && request.resource.data.status in ['active', 'reserved', 'returned']
+        && request.resource.data.status in [
+          'active', 'reserved', 'confirmed_awaiting_pickup', 'picked_up',
+          'returned', 'completed_sale', 'disputed'
+        ]
       );
 
       allow delete: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);

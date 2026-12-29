@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  CheckCircle2,
+  Camera,
   Clock,
   ExternalLink,
   HandHeart,
@@ -8,16 +8,19 @@ import {
   MessageSquare,
   Package,
   ShieldAlert,
+  ShieldCheck,
   Truck,
   X,
 } from 'lucide-react';
 import { useCommonsGrid } from '../context/CommonsGridContext';
+import type { Booking } from '../types';
 import {
   buildGoogleMapsDirectionsUrl,
   buildGoogleMapsPlaceUrl,
   formatDistance,
   haversineDistanceKm,
 } from '../utils/geo';
+import { VolunteerProofModal } from './VolunteerProofModal';
 
 interface NormalVolunteerDeliveriesPanelProps {
   onOpenAuth: () => void;
@@ -34,6 +37,7 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
     markBookingDeliveryPickedUp,
     markBookingDeliveryCompleted,
     rescheduleBookingDelivery,
+    showToast,
   } = useCommonsGrid();
 
   const [tab, setTab] = useState<'open' | 'my_deliveries'>('open');
@@ -41,6 +45,11 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
   const [rescheduleSlot, setRescheduleSlot] = useState('In 1 hour');
   const [rescheduleCustomTime, setRescheduleCustomTime] = useState('');
   const [rescheduleNote, setRescheduleNote] = useState('');
+  const [proofTarget, setProofTarget] = useState<{
+    booking: Booking;
+    phase: 'pickup' | 'dropoff';
+  } | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   // STRICT RULE: Only bookings where the user explicitly chose "Need Volunteer Delivery"
   // appear here. Self-pickup orders can NEVER be accepted by volunteers.
@@ -278,6 +287,39 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
                   </div>
                 </div>
 
+                {/* Verified Pickup Proof Thumbnail (Zepto-Style) */}
+                {bk.volunteerPickupProof?.photoDataUrl && (
+                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2.5 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setLightboxUrl(bk.volunteerPickupProof!.photoDataUrl)}
+                      className="shrink-0 cursor-pointer"
+                      title="Tap to enlarge pickup photo"
+                    >
+                      <img
+                        src={bk.volunteerPickupProof.photoDataUrl}
+                        alt="Volunteer pickup proof"
+                        className="w-12 h-12 rounded-lg object-cover border border-emerald-300"
+                      />
+                    </button>
+                    <div className="text-[11px] min-w-0 space-y-0.5">
+                      <div className="font-bold text-emerald-900 flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>Pickup Photo Verified</span>
+                        {bk.volunteerPickupProof.verifiedPin && (
+                          <span className="px-1.5 py-0.2 rounded bg-emerald-600 text-white text-[9px] uppercase">
+                            PIN OK
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-slate-600 truncate">
+                        {new Date(bk.volunteerPickupProof.timestamp).toLocaleTimeString()}
+                        {bk.volunteerPickupProof.notes ? ` · ${bk.volunteerPickupProof.notes}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Live Timeline Updates */}
                 {latestMsgs.length > 0 && (
                   <div className="space-y-1">
@@ -340,10 +382,11 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
                           </button>
                           <button
                             type="button"
-                            onClick={() => markBookingDeliveryPickedUp(bk.id)}
-                            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs cursor-pointer"
+                            onClick={() => setProofTarget({ booking: bk, phase: 'pickup' })}
+                            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
                           >
-                            Picked Up Item
+                            <Camera className="w-3.5 h-3.5" />
+                            Pickup Photo
                           </button>
                         </>
                       )}
@@ -351,11 +394,11 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
                       {bk.deliveryStatus === 'picked_up_en_route' && (
                         <button
                           type="button"
-                          onClick={() => markBookingDeliveryCompleted(bk.id)}
+                          onClick={() => setProofTarget({ booking: bk, phase: 'dropoff' })}
                           className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          Mark Delivered
+                          <Camera className="w-3.5 h-3.5" />
+                          Drop-Off Photo &amp; Deliver
                         </button>
                       )}
                     </div>
@@ -455,6 +498,68 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Zepto-Style Volunteer Pickup / Drop-Off Proof Photo Modal */}
+      {proofTarget && (
+        <VolunteerProofModal
+          open={Boolean(proofTarget)}
+          phase={proofTarget.phase}
+          itemName={proofTarget.booking.itemName}
+          addressLabel={
+            proofTarget.phase === 'pickup'
+              ? proofTarget.booking.pickupAddress || 'Owner Pickup Address'
+              : proofTarget.booking.deliveryAddress || 'Recipient Delivery Address'
+          }
+          expectedPin={proofTarget.booking.handoverCode}
+          userId={currentUser?.uid}
+          bookingId={proofTarget.booking.id}
+          onClose={() => setProofTarget(null)}
+          onErrorToast={showToast}
+          onConfirm={(data) => {
+            if (proofTarget.phase === 'pickup') {
+              markBookingDeliveryPickedUp(proofTarget.booking.id, {
+                photoDataUrl: data.photoDataUrl,
+                notes: data.notes,
+                verifiedPin: data.verifiedPin,
+              });
+            } else {
+              markBookingDeliveryCompleted(proofTarget.booking.id, {
+                photoDataUrl: data.photoDataUrl,
+                handoverType: data.handoverType,
+                notes: data.notes,
+                verifiedPin: data.verifiedPin,
+              });
+            }
+            setProofTarget(null);
+          }}
+        />
+      )}
+
+      {/* Full-Screen Photo Lightbox */}
+      {lightboxUrl && (
+        <div
+          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-2xl w-full bg-slate-900 rounded-2xl overflow-hidden border border-slate-700"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxUrl(null)}
+              className="absolute top-3 right-3 p-2 rounded-full bg-black/60 text-white hover:bg-black cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={lightboxUrl}
+              alt="Verified delivery proof"
+              className="w-full max-h-[80vh] object-contain bg-black"
+            />
           </div>
         </div>
       )}

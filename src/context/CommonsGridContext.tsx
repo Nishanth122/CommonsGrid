@@ -37,6 +37,7 @@ import type {
   ConditionLog,
   CrisisPin,
   DisasterZone,
+  DropoffHandoverType,
   FulfillmentMethod,
   GovtDisasterAlert,
   LibraryItem,
@@ -46,6 +47,7 @@ import type {
   PlatformPermissionsState,
   UserProfile,
   UserRole,
+  VolunteerDeliveryProof,
 } from '../types';
 import {
   createMockSachetAlert,
@@ -217,8 +219,19 @@ interface CommonsGridContextValue {
     }
   ) => Promise<Booking>;
   acceptBookingDelivery: (bookingId: string) => void;
-  markBookingDeliveryPickedUp: (bookingId: string) => void;
-  markBookingDeliveryCompleted: (bookingId: string) => void;
+  markBookingDeliveryPickedUp: (
+    bookingId: string,
+    proof: { photoDataUrl: string; notes?: string; verifiedPin?: boolean }
+  ) => void;
+  markBookingDeliveryCompleted: (
+    bookingId: string,
+    proof: {
+      photoDataUrl: string;
+      handoverType: DropoffHandoverType;
+      notes?: string;
+      verifiedPin?: boolean;
+    }
+  ) => void;
   rescheduleBookingDelivery: (bookingId: string, comfortableTime: string, note?: string) => void;
   requestVolunteerReturnPickup: (bookingId: string) => void;
   addConditionLog: (bookingId: string, log: Omit<ConditionLog, 'id' | 'timestamp'>) => void;
@@ -1289,18 +1302,37 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
   );
 
   const markBookingDeliveryPickedUp = useCallback(
-    (bookingId: string) => {
+    (
+      bookingId: string,
+      proof: { photoDataUrl: string; notes?: string; verifiedPin?: boolean }
+    ) => {
       const target = bookings.find((b) => b.id === bookingId);
       if (!target || target.fulfillmentMethod !== 'volunteer_delivery') return;
       const volName = sanitizeText(
         currentUser?.displayName || target.assignedVolunteerName || 'Volunteer',
         FIELD_LIMITS.AUTHOR_NAME
       );
+      const nowIso = new Date().toISOString();
+      const cleanNotes = proof.notes ? sanitizeText(proof.notes, 180) : undefined;
+
+      const pickupProof: VolunteerDeliveryProof = {
+        phase: 'pickup',
+        photoDataUrl: proof.photoDataUrl,
+        timestamp: nowIso,
+        volunteerName: volName,
+        verifiedPin: proof.verifiedPin,
+        notes: cleanNotes,
+        lat: userLocation.lat,
+        lng: userLocation.lng,
+      };
+
       const msg = {
         id: `bmsg-${Date.now()}`,
         senderName: volName,
-        text: `📦 ${volName} picked up "${target.itemName}" from owner and is en route to ${target.deliveryAddress || 'recipient'}!`,
-        timestamp: new Date().toISOString(),
+        text: `📦 ${volName} uploaded Pickup Proof Photo & is heading to ${
+          target.deliveryAddress || 'recipient'
+        }!${cleanNotes ? ` (${cleanNotes})` : ''}`,
+        timestamp: nowIso,
       };
 
       setBookings((prev) =>
@@ -1310,34 +1342,58 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 ...b,
                 status: b.listingMode === 'sell' ? b.status : 'picked_up',
                 deliveryStatus: 'picked_up_en_route',
+                volunteerPickupProof: pickupProof,
                 deliveryMessages: [...(b.deliveryMessages || []), msg],
               }
             : b
         )
       );
       pushNotification(
-        '📦 Volunteer Picked Up Your Item',
-        `${volName} collected "${target.itemName}" and is heading to your delivery address.`,
+        '📦 Volunteer Picked Up Item (Photo Verified)',
+        `${volName} uploaded pickup proof for "${target.itemName}" and is en route to your address.`,
         'volunteer'
       );
-      showToast('Marked Picked Up from Owner — heading to recipient!');
+      showToast('Pickup proof photo saved — out for delivery!');
     },
-    [bookings, currentUser, pushNotification, showToast]
+    [bookings, currentUser, userLocation.lat, userLocation.lng, pushNotification, showToast]
   );
 
   const markBookingDeliveryCompleted = useCallback(
-    (bookingId: string) => {
+    (
+      bookingId: string,
+      proof: {
+        photoDataUrl: string;
+        handoverType: DropoffHandoverType;
+        notes?: string;
+        verifiedPin?: boolean;
+      }
+    ) => {
       const target = bookings.find((b) => b.id === bookingId);
       if (!target || target.fulfillmentMethod !== 'volunteer_delivery') return;
       const volName = sanitizeText(
         currentUser?.displayName || target.assignedVolunteerName || 'Volunteer',
         FIELD_LIMITS.AUTHOR_NAME
       );
+      const nowIso = new Date().toISOString();
+      const cleanNotes = proof.notes ? sanitizeText(proof.notes, 180) : undefined;
+
+      const dropoffProof: VolunteerDeliveryProof = {
+        phase: 'dropoff',
+        photoDataUrl: proof.photoDataUrl,
+        timestamp: nowIso,
+        volunteerName: volName,
+        handoverType: proof.handoverType,
+        verifiedPin: proof.verifiedPin,
+        notes: cleanNotes,
+        lat: userLocation.lat,
+        lng: userLocation.lng,
+      };
+
       const msg = {
         id: `bmsg-${Date.now()}`,
         senderName: volName,
-        text: `✅ ${volName} delivered "${target.itemName}" successfully!`,
-        timestamp: new Date().toISOString(),
+        text: `✅ ${volName} delivered "${target.itemName}" (${proof.handoverType}) with Drop-Off Proof Photo!`,
+        timestamp: nowIso,
       };
 
       setBookings((prev) =>
@@ -1347,26 +1403,26 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 ...b,
                 status: b.listingMode === 'sell' ? 'completed_sale' : 'picked_up',
                 deliveryStatus: 'delivered',
+                volunteerDropoffProof: dropoffProof,
                 deliveryMessages: [...(b.deliveryMessages || []), msg],
               }
             : b
         )
       );
       if (target.listingMode === 'sell') {
-        // Completed sale delivery -> remove the finished Sell listing from the catalog
         setLibraryItems((prev) => prev.filter((item) => item.id !== target.itemId));
         if (isFirebaseConfigured && db && networkQuality !== 'offline') {
           deleteDoc(doc(db, 'libraryItems', target.itemId)).catch(() => {});
         }
       }
       pushNotification(
-        '✅ Item Delivered by Volunteer',
-        `"${target.itemName}" has been delivered by ${volName}.`,
+        '✅ Delivered with Drop-Off Photo!',
+        `"${target.itemName}" delivered by ${volName} (${proof.handoverType}). View photo proof in My Bookings.`,
         'volunteer'
       );
-      showToast('Marked delivery completed!');
+      showToast('Drop-off proof photo saved — delivery completed!');
     },
-    [bookings, currentUser, networkQuality, pushNotification, showToast]
+    [bookings, currentUser, userLocation.lat, userLocation.lng, networkQuality, pushNotification, showToast]
   );
 
   const rescheduleBookingDelivery = useCallback(

@@ -26,6 +26,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Trash2,
+  Truck,
   Wallet,
   Wrench,
   X,
@@ -132,6 +133,11 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
   const [logCondition, setLogCondition] = useState<'Excellent' | 'Good' | 'Fair' | 'Damaged'>('Excellent');
   const [logNotes, setLogNotes] = useState('');
   const [logPhoto, setLogPhoto] = useState<string | undefined>(undefined);
+  const [zoomPhoto, setZoomPhoto] = useState<{
+    url: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
 
   const filteredItems = useMemo(() => {
     return libraryItems.filter((item) => {
@@ -917,6 +923,187 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                       </div>
                     </div>
 
+                    {/* Zepto-Style 4-Stage Volunteer Delivery Progress Bar */}
+                    {booking.fulfillmentMethod === 'volunteer_delivery' && (
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                          <span className="flex items-center gap-1.5">
+                            <Truck className="w-3.5 h-3.5 text-emerald-600" />
+                            Live Volunteer Delivery Tracker
+                          </span>
+                          {booking.assignedVolunteerName && (
+                            <span className="text-emerald-700">
+                              Partner: {booking.assignedVolunteerName}
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5 text-[10px] font-bold">
+                          {[
+                            {
+                              label: '1. Assigned',
+                              done:
+                                booking.deliveryStatus === 'volunteer_assigned' ||
+                                booking.deliveryStatus === 'picked_up_en_route' ||
+                                booking.deliveryStatus === 'delivered',
+                            },
+                            {
+                              label: '2. Pickup Photo',
+                              done:
+                                booking.deliveryStatus === 'picked_up_en_route' ||
+                                booking.deliveryStatus === 'delivered' ||
+                                Boolean(booking.volunteerPickupProof),
+                            },
+                            {
+                              label: '3. En Route',
+                              done:
+                                booking.deliveryStatus === 'picked_up_en_route' ||
+                                booking.deliveryStatus === 'delivered',
+                            },
+                            {
+                              label: '4. Drop-Off Photo',
+                              done:
+                                booking.deliveryStatus === 'delivered' ||
+                                Boolean(booking.volunteerDropoffProof),
+                            },
+                          ].map((stage) => (
+                            <div
+                              key={stage.label}
+                              className={`px-1.5 py-1.5 rounded-lg border text-center leading-tight ${
+                                stage.done
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white text-slate-400 border-slate-200'
+                              }`}
+                            >
+                              {stage.done ? '✓ ' : ''}
+                              {stage.label}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Zepto-Style Volunteer Pickup & Drop-Off Photo Proof Gallery */}
+                    {(booking.volunteerPickupProof || booking.volunteerDropoffProof) && (
+                      <div className="pt-3 border-t border-slate-100 space-y-2">
+                        <div className="text-[11px] font-bold text-emerald-700 uppercase flex items-center gap-1.5">
+                          <Camera className="w-3.5 h-3.5" />
+                          Volunteer Delivery Photo Proof (Tap to Enlarge)
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {booking.volunteerPickupProof && (
+                            <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 flex gap-3 items-start">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setZoomPhoto({
+                                    url: booking.volunteerPickupProof!.photoDataUrl,
+                                    title: `Pickup Proof — ${booking.itemName}`,
+                                    subtitle: `Captured by ${booking.volunteerPickupProof!.volunteerName} · ${new Date(
+                                      booking.volunteerPickupProof!.timestamp
+                                    ).toLocaleString()}`,
+                                  })
+                                }
+                                className="shrink-0 cursor-pointer"
+                              >
+                                <img
+                                  src={booking.volunteerPickupProof.photoDataUrl}
+                                  alt="Volunteer pickup proof"
+                                  className="w-16 h-16 rounded-lg object-cover border border-slate-300 hover:opacity-90"
+                                />
+                              </button>
+                              <div className="text-xs space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-bold text-slate-900">
+                                    📦 Pickup Photo
+                                  </span>
+                                  {booking.volunteerPickupProof.verifiedPin && (
+                                    <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                      PIN Verified
+                                    </span>
+                                  )}
+                                </div>
+                                {booking.volunteerPickupProof.notes && (
+                                  <p className="text-slate-600">
+                                    {booking.volunteerPickupProof.notes}
+                                  </p>
+                                )}
+                                <div className="text-[10px] text-slate-400">
+                                  {new Date(booking.volunteerPickupProof.timestamp).toLocaleString()} ·{' '}
+                                  {booking.volunteerPickupProof.volunteerName}
+                                </div>
+                                {typeof booking.volunteerPickupProof.lat === 'number' &&
+                                  typeof booking.volunteerPickupProof.lng === 'number' && (
+                                    <div className="text-[10px] font-mono text-slate-400">
+                                      GPS: {booking.volunteerPickupProof.lat.toFixed(4)},{' '}
+                                      {booking.volunteerPickupProof.lng.toFixed(4)}
+                                    </div>
+                                  )}
+                              </div>
+                            </div>
+                          )}
+
+                          {booking.volunteerDropoffProof && (
+                            <div className="border border-emerald-200 rounded-xl p-3 bg-emerald-50/50 flex gap-3 items-start">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setZoomPhoto({
+                                    url: booking.volunteerDropoffProof!.photoDataUrl,
+                                    title: `Drop-Off Proof — ${booking.itemName}`,
+                                    subtitle: `${
+                                      booking.volunteerDropoffProof!.handoverType || 'Delivered'
+                                    } · ${booking.volunteerDropoffProof!.volunteerName} · ${new Date(
+                                      booking.volunteerDropoffProof!.timestamp
+                                    ).toLocaleString()}`,
+                                  })
+                                }
+                                className="shrink-0 cursor-pointer"
+                              >
+                                <img
+                                  src={booking.volunteerDropoffProof.photoDataUrl}
+                                  alt="Volunteer drop-off proof"
+                                  className="w-16 h-16 rounded-lg object-cover border border-emerald-300 hover:opacity-90"
+                                />
+                              </button>
+                              <div className="text-xs space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-bold text-emerald-950">
+                                    ✅ Drop-Off Photo
+                                  </span>
+                                  {booking.volunteerDropoffProof.verifiedPin && (
+                                    <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                                      PIN Verified
+                                    </span>
+                                  )}
+                                </div>
+                                {booking.volunteerDropoffProof.handoverType && (
+                                  <div className="text-[11px] font-semibold text-emerald-800">
+                                    {booking.volunteerDropoffProof.handoverType}
+                                  </div>
+                                )}
+                                {booking.volunteerDropoffProof.notes && (
+                                  <p className="text-slate-600">
+                                    {booking.volunteerDropoffProof.notes}
+                                  </p>
+                                )}
+                                <div className="text-[10px] text-slate-500">
+                                  {new Date(booking.volunteerDropoffProof.timestamp).toLocaleString()} ·{' '}
+                                  {booking.volunteerDropoffProof.volunteerName}
+                                </div>
+                                {typeof booking.volunteerDropoffProof.lat === 'number' &&
+                                  typeof booking.volunteerDropoffProof.lng === 'number' && (
+                                    <div className="text-[10px] font-mono text-slate-500">
+                                      GPS: {booking.volunteerDropoffProof.lat.toFixed(4)},{' '}
+                                      {booking.volunteerDropoffProof.lng.toFixed(4)}
+                                    </div>
+                                  )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Visual Lifecycle Stepper */}
                     <div className="grid grid-cols-3 gap-2 text-[10px] font-bold">
                       <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-center">
@@ -976,11 +1163,28 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                               className="border border-slate-200 rounded-xl p-3 bg-slate-50 flex gap-3 items-start"
                             >
                               {log.photoDataUrl && (
-                                <img
-                                  src={log.photoDataUrl}
-                                  alt={`${log.phase} condition`}
-                                  className="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0"
-                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setZoomPhoto({
+                                      url: log.photoDataUrl!,
+                                      title: `${
+                                        log.phase === 'check-out' ? 'Pickup Photo' : 'Return Photo'
+                                      } — ${log.condition}`,
+                                      subtitle: `${new Date(log.timestamp).toLocaleString()} · ${
+                                        log.recordedBy
+                                      }`,
+                                    })
+                                  }
+                                  className="shrink-0 cursor-pointer"
+                                  title="Tap to enlarge photo"
+                                >
+                                  <img
+                                    src={log.photoDataUrl}
+                                    alt={`${log.phase} condition`}
+                                    className="w-16 h-16 rounded-lg object-cover border border-slate-200 hover:opacity-90"
+                                  />
+                                </button>
                               )}
                               <div className="text-xs space-y-0.5 min-w-0">
                                 <div className="font-bold text-slate-900">
@@ -1125,6 +1329,40 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Photo Lightbox (for Pickup/Drop-Off & Condition Proof Photos) */}
+      {zoomPhoto && (
+        <div
+          onClick={() => setZoomPhoto(null)}
+          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-2xl w-full bg-slate-900 rounded-2xl overflow-hidden border border-slate-700 shadow-2xl"
+          >
+            <div className="px-4 py-3 bg-slate-950 text-white flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-bold text-sm truncate">{zoomPhoto.title}</div>
+                {zoomPhoto.subtitle && (
+                  <div className="text-[11px] text-slate-400 truncate">{zoomPhoto.subtitle}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomPhoto(null)}
+                className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <img
+              src={zoomPhoto.url}
+              alt={zoomPhoto.title}
+              className="w-full max-h-[75vh] object-contain bg-black"
+            />
           </div>
         </div>
       )}

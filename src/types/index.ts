@@ -99,6 +99,24 @@ export interface BookingDispute {
   resolvedAt?: string;
 }
 
+export type DropoffHandoverType =
+  | 'Handed Directly to Recipient'
+  | 'Left at Doorstep / Gate'
+  | 'Handed to Security / Guard'
+  | 'Left with Family / Neighbor';
+
+export interface VolunteerDeliveryProof {
+  phase: 'pickup' | 'dropoff';
+  photoDataUrl: string;
+  timestamp: string;
+  volunteerName: string;
+  handoverType?: DropoffHandoverType;
+  verifiedPin?: boolean;
+  notes?: string;
+  lat?: number;
+  lng?: number;
+}
+
 export interface Booking {
   id: string;
   itemId: string;
@@ -118,6 +136,8 @@ export interface Booking {
   assignedVolunteerUid?: string;
   deliveryScheduledFor?: string;
   deliveryMessages?: CrisisPinMessage[];
+  volunteerPickupProof?: VolunteerDeliveryProof;
+  volunteerDropoffProof?: VolunteerDeliveryProof;
   itemUpiId?: string;
   itemUpiQrDataUrl?: string;
   userId: string;
