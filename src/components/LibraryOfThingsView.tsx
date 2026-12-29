@@ -135,6 +135,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
 
   const filteredItems = useMemo(() => {
     return libraryItems.filter((item) => {
+      if (item.status === 'sold') return false;
       if (selectedCategory !== 'All' && item.category !== selectedCategory) return false;
       if (listingFilter !== 'all' && (item.listingMode || 'borrow') !== listingFilter) return false;
       if (availabilityFilter === 'available' && item.status !== 'available') return false;
@@ -360,7 +361,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Catalog ({libraryItems.length})
+              Catalog ({libraryItems.filter((i) => i.status !== 'sold').length})
             </button>
             <button
               type="button"
@@ -899,6 +900,18 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                           >
                             <AlertTriangle className="w-3.5 h-3.5" />
                             {booking.dispute ? 'Open Dispute Chat' : 'Report Broken / Dispute'}
+                          </button>
+                        )}
+
+                        {isDone && (
+                          <button
+                            type="button"
+                            onClick={() => cancelBooking(booking.id)}
+                            className="px-2.5 py-2 rounded-xl border border-slate-200 hover:border-slate-400 hover:bg-slate-50 text-slate-600 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                            title="Remove completed record from My Bookings"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Clear
                           </button>
                         )}
                       </div>

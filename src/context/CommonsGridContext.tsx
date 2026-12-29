@@ -1352,6 +1352,13 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
             : b
         )
       );
+      if (target.listingMode === 'sell') {
+        // Completed sale delivery -> remove the finished Sell listing from the catalog
+        setLibraryItems((prev) => prev.filter((item) => item.id !== target.itemId));
+        if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+          deleteDoc(doc(db, 'libraryItems', target.itemId)).catch(() => {});
+        }
+      }
       pushNotification(
         '✅ Item Delivered by Volunteer',
         `"${target.itemName}" has been delivered by ${volName}.`,
@@ -1359,7 +1366,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       );
       showToast('Marked delivery completed!');
     },
-    [bookings, currentUser, pushNotification, showToast]
+    [bookings, currentUser, networkQuality, pushNotification, showToast]
   );
 
   const rescheduleBookingDelivery = useCallback(
@@ -1495,6 +1502,14 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
           };
         })
       );
+
+      if (log.phase === 'check-out' && targetBooking && targetBooking.listingMode === 'sell') {
+        // Completed sale pickup -> remove the finished Sell listing from the catalog
+        setLibraryItems((prev) => prev.filter((item) => item.id !== targetBooking.itemId));
+        if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+          deleteDoc(doc(db, 'libraryItems', targetBooking.itemId)).catch(() => {});
+        }
+      }
 
       if (log.phase === 'check-in' && log.condition !== 'Damaged' && targetBooking) {
         setLibraryItems((prev) =>
@@ -2065,13 +2080,12 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const fulfillCrisisPin = useCallback(
     (pinId: string) => {
-      setRawCrisisPins((prev) =>
-        prev.map((p) => (p.id === pinId ? { ...p, status: 'fulfilled' } : p))
-      );
+      // Remove completed/delivered crisis listing from active map & dispatch directory
+      setRawCrisisPins((prev) => prev.filter((p) => p.id !== pinId));
       if (isFirebaseConfigured && db && networkQuality !== 'offline') {
         updateDoc(doc(db, 'crisisPins', pinId), { status: 'fulfilled' }).catch(() => {});
       }
-      showToast('Marked emergency request as fulfilled');
+      showToast('Marked delivered & removed completed listing from active grid');
     },
     [networkQuality, showToast]
   );
