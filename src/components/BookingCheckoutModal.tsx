@@ -83,6 +83,10 @@ export const BookingCheckoutModal: React.FC<BookingCheckoutModalProps> = ({
       setPaymentUtr('');
       setPurpose('');
       onClose();
+    } catch (err) {
+      onCopyFeedback(
+        err instanceof Error ? err.message : 'Could not complete booking — please try again.'
+      );
     } finally {
       setSubmitting(false);
     }

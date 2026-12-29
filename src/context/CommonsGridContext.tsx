@@ -87,6 +87,14 @@ import {
 
 const STORAGE_KEY = 'commonsgrid_demo_state_v1';
 
+/**
+ * Firebase Firestore v11 throws synchronously if any field is `undefined`.
+ * Always strip undefined keys before calling setDoc / updateDoc.
+ */
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(obj));
+}
+
 interface PersistedState {
   libraryItems: LibraryItem[];
   bookings: Booking[];
@@ -1061,7 +1069,11 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       );
 
       if (isFirebaseConfigured && db) {
-        setDoc(doc(db, 'bookings', booking.id), booking).catch(() => {});
+        try {
+          setDoc(doc(db, 'bookings', booking.id), stripUndefined(booking as unknown as Record<string, unknown>)).catch(() => {});
+        } catch {
+          // Non-fatal: local booking already saved
+        }
       }
 
       pushNotification(
@@ -1387,7 +1399,11 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       };
       setLibraryItems((prev) => [created, ...prev]);
       if (isFirebaseConfigured && db) {
-        setDoc(doc(db, 'libraryItems', created.id), created).catch(() => {});
+        try {
+          setDoc(doc(db, 'libraryItems', created.id), stripUndefined(created as unknown as Record<string, unknown>)).catch(() => {});
+        } catch {
+          // Non-fatal: local item already saved
+        }
       }
       showToast(`Added "${created.name}" to Library of Things`);
     },
@@ -1440,7 +1456,11 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       );
       setRawCrisisPins((prev) => [pin, ...prev.filter((p) => p.id !== pin.id)]);
       if (isFirebaseConfigured && db && networkQuality !== 'offline') {
-        setDoc(doc(db, 'crisisPins', pin.id), pin).catch(() => {});
+        try {
+          setDoc(doc(db, 'crisisPins', pin.id), stripUndefined(pin as unknown as Record<string, unknown>)).catch(() => {});
+        } catch {
+          // Non-fatal: local crisis pin already saved
+        }
       }
       showToast(`Converted "${item.name}" into an active "I HAVE" Crisis Pin`);
     },
@@ -1521,7 +1541,11 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       await saveOfflinePin(pin);
 
       if (isFirebaseConfigured && db && networkQuality !== 'offline') {
-        setDoc(doc(db, 'crisisPins', pin.id), pin).catch(() => {});
+        try {
+          setDoc(doc(db, 'crisisPins', pin.id), stripUndefined(pin as unknown as Record<string, unknown>)).catch(() => {});
+        } catch {
+          // Non-fatal: local crisis pin already saved
+        }
       }
 
       // If running inside Capacitor mobile app and offline, also queue into Bluetooth Mesh!
