@@ -110,6 +110,18 @@ interface PersistedState {
   networkSimMode: NetworkSimulationMode;
 }
 
+function deduplicateBookings(list: Booking[]): Booking[] {
+  const seen = new Set<string>();
+  const clean: Booking[] = [];
+  for (const b of list) {
+    const key = `${b.itemId}|${b.userId}|${b.paymentUtr || b.startDate}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    clean.push(b);
+  }
+  return clean;
+}
+
 function loadLocalState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -117,7 +129,7 @@ function loadLocalState(): PersistedState {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
       return {
         libraryItems: parsed.libraryItems?.length ? parsed.libraryItems : INITIAL_LIBRARY_ITEMS,
-        bookings: parsed.bookings ?? INITIAL_BOOKINGS,
+        bookings: deduplicateBookings(parsed.bookings ?? INITIAL_BOOKINGS),
         crisisPins: parsed.crisisPins?.length ? parsed.crisisPins : INITIAL_CRISIS_PINS,
         volunteers: parsed.volunteers?.length ? parsed.volunteers : INITIAL_VOLUNTEERS,
         adminEmails: parsed.adminEmails?.length ? parsed.adminEmails : [],
@@ -203,6 +215,7 @@ interface CommonsGridContextValue {
   ) => Promise<Booking>;
   addConditionLog: (bookingId: string, log: Omit<ConditionLog, 'id' | 'timestamp'>) => void;
   returnBooking: (bookingId: string) => void;
+  cancelBooking: (bookingId: string) => void;
   openBookingDispute: (
     bookingId: string,
     data: { reason: string; proposedExtraAmount: number; photoDataUrl?: string }
@@ -1157,7 +1170,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
       }
 
-      setBookings((prev) => [booking, ...prev]);
+      setBookings((prev) => deduplicateBookings([booking, ...prev]));
       setLibraryItems((prev) =>
         prev.map((i) =>
           i.id === item.id
@@ -1484,6 +1497,25 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       showToast('Item marked returned & refundable deposit released');
     },
     [bookings, showToast]
+  );
+
+  const cancelBooking = useCallback(
+    (bookingId: string) => {
+      const target = bookings.find((b) => b.id === bookingId);
+      setBookings((prev) => prev.filter((b) => b.id !== bookingId));
+      if (target) {
+        setLibraryItems((prev) =>
+          prev.map((item) =>
+            item.id === target.itemId ? { ...item, status: 'available' } : item
+          )
+        );
+      }
+      if (isFirebaseConfigured && db && networkQuality !== 'offline') {
+        deleteDoc(doc(db, 'bookings', bookingId)).catch(() => {});
+      }
+      showToast('Booking removed and item restored to available');
+    },
+    [bookings, networkQuality, showToast]
   );
 
   const addLibraryItem = useCallback(
@@ -2068,6 +2100,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     createBooking,
     addConditionLog,
     returnBooking,
+    cancelBooking,
     openBookingDispute,
     addDisputeMessage,
     agreeDisputePrice,

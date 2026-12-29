@@ -24,6 +24,7 @@ import {
   Search,
   ShieldCheck,
   ShoppingBag,
+  Trash2,
   Wallet,
   Wrench,
   X,
@@ -100,6 +101,7 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
     currentUser,
     createBooking,
     addConditionLog,
+    cancelBooking,
     startDownloadOfflineMap,
     isDownloadingMap,
     tileDownloadProgress,
@@ -761,18 +763,29 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
                       {/* Step 3 Action Buttons: Pickup Photo -> Picked Up | Return Photo -> Deposited Back | Dispute */}
                       <div className="flex flex-wrap gap-2 shrink-0">
                         {awaitingPickup && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLogBooking(booking);
-                              setLogPhase('check-out');
-                              setLogCondition('Excellent');
-                            }}
-                            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            Take Pickup Photo (Mark Picked Up)
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLogBooking(booking);
+                                setLogPhase('check-out');
+                                setLogCondition('Excellent');
+                              }}
+                              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Camera className="w-3.5 h-3.5" />
+                              Take Pickup Photo (Mark Picked Up)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => cancelBooking(booking.id)}
+                              className="px-2.5 py-2 rounded-xl border border-slate-200 hover:border-red-300 hover:bg-red-50 text-slate-500 hover:text-red-700 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                              title="Cancel & remove booking"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Cancel
+                            </button>
+                          </>
                         )}
 
                         {isPickedUp && !isSell && (
