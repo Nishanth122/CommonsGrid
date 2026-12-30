@@ -3,7 +3,6 @@ import {
   AlertOctagon,
   BatteryCharging,
   Bluetooth,
-  Camera,
   CheckCircle2,
   Clock,
   Compass,
@@ -34,7 +33,6 @@ import { FIELD_LIMITS } from '../utils/security';
 import { DualModeMap } from './DualModeMap';
 import { OfflineCompassGuide } from './OfflineCompassGuide';
 import { BluetoothMeshPanel } from './BluetoothMeshPanel';
-import { VolunteerProofModal } from './VolunteerProofModal';
 
 const CRISIS_CATEGORIES: Array<{ id: CrisisCategory; icon: React.ReactNode }> = [
   { id: 'Power', icon: <BatteryCharging className="w-4 h-4" /> },
@@ -60,7 +58,6 @@ export const CrisisGridView: React.FC = () => {
     claimCrisisPin,
     rescheduleAndRelistCrisisPin,
     fulfillCrisisPin,
-    showToast,
   } = useCommonsGrid();
 
   const [mobileTab, setMobileTab] = useState<'map' | 'feed' | 'post' | 'compass' | 'mesh'>('map');
@@ -68,7 +65,6 @@ export const CrisisGridView: React.FC = () => {
   const [filterType, setFilterType] = useState<'all' | 'need' | 'have' | 'library'>('all');
   const [selectedNeedId, setSelectedNeedId] = useState<string | null>(null);
   const [routeCleared, setRouteCleared] = useState(false);
-  const [crisisDropoffPin, setCrisisDropoffPin] = useState<CrisisPin | null>(null);
 
   // Requirement 4: Push-to-Later Time Reschedule Modal state
   const [reschedulePinId, setReschedulePinId] = useState<string | null>(null);
@@ -531,12 +527,13 @@ export const CrisisGridView: React.FC = () => {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setCrisisDropoffPin(pair.needPin);
+                                  fulfillCrisisPin(pair.needPin.id);
+                                  setSelectedNeedId(null);
+                                  setRouteCleared(true);
                                 }}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
                               >
-                                <Camera className="w-3 h-3" />
-                                Drop-Off &amp; Deliver
+                                Mark Delivered
                               </button>
                             </>
                           )}
@@ -948,33 +945,6 @@ export const CrisisGridView: React.FC = () => {
             </form>
           </div>
         </div>
-      )}
-
-      {/* Crisis Mode Quick Drop-Off Photo Proof Modal (Photo Optional so emergencies never block) */}
-      {crisisDropoffPin && (
-        <VolunteerProofModal
-          open={Boolean(crisisDropoffPin)}
-          phase="dropoff"
-          itemName={crisisDropoffPin.title}
-          addressLabel={
-            crisisDropoffPin.address ||
-            `${crisisDropoffPin.lat.toFixed(4)}, ${crisisDropoffPin.lng.toFixed(4)}`
-          }
-          userId={currentUser?.uid}
-          bookingId={crisisDropoffPin.id}
-          photoOptional
-          onClose={() => setCrisisDropoffPin(null)}
-          onErrorToast={showToast}
-          onConfirm={(data) => {
-            fulfillCrisisPin(crisisDropoffPin.id);
-            setSelectedNeedId(null);
-            setRouteCleared(true);
-            setCrisisDropoffPin(null);
-            if (data.photoDataUrl) {
-              showToast(`Emergency delivery verified with Drop-Off photo (${data.handoverType})!`);
-            }
-          }}
-        />
       )}
     </div>
   );
