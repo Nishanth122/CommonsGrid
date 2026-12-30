@@ -216,6 +216,7 @@ interface CommonsGridContextValue {
     currentPassword: string,
     newPassword: string
   ) => Promise<{ ok: boolean; message: string }>;
+  becomeVolunteer: () => Promise<void>;
   signInDemoAccount: (role: UserRole) => void;
   signOutUser: () => Promise<void>;
 
@@ -400,6 +401,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const toastTimer = useRef<number | null>(null);
+  const pendingSignupRoleRef = useRef<Exclude<UserRole, 'admin'> | null>(null);
 
   // Clean Firestore document write helper (strips undefined, non-blocking, safe offline)
   const syncDocToCloud = useCallback(
@@ -701,6 +703,12 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
 
       const email = (fbUser.email || '').toLowerCase();
+      const pendingRole = pendingSignupRoleRef.current;
+      const initialRole: UserRole = hasAdminClaim
+        ? 'admin'
+        : pendingRole === 'volunteer'
+        ? 'volunteer'
+        : 'resident';
       const baseProfile: UserProfile = {
         uid: fbUser.uid,
         email,
@@ -708,7 +716,8 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
           fbUser.displayName || email.split('@')[0] || 'Neighbor',
           FIELD_LIMITS.AUTHOR_NAME
         ),
-        role: hasAdminClaim ? 'admin' : 'resident',
+        role: initialRole,
+        volunteerStatus: initialRole === 'volunteer' ? 'approved' : undefined,
         createdAt: new Date().toISOString(),
       };
 
@@ -716,7 +725,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setCurrentUser(baseProfile);
       setAuthLoading(false);
 
-      // Background non-blocking profile sync (never blocks login even if Firestore isn't enabled yet)
+      // Background non-blocking profile sync (preserves volunteer role & avoids signup race condition)
       if (db) {
         const userRef = doc(db, 'users', fbUser.uid);
         getDoc(userRef)
@@ -725,11 +734,11 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
               const data = snap.data() as UserProfile;
               const safeRole: UserRole = hasAdminClaim
                 ? 'admin'
-                : data.role === 'volunteer'
+                : pendingSignupRoleRef.current === 'volunteer' || data.role === 'volunteer'
                 ? 'volunteer'
                 : 'resident';
               setCurrentUser({ ...baseProfile, ...data, uid: fbUser.uid, role: safeRole });
-            } else {
+            } else if (!pendingSignupRoleRef.current) {
               setDoc(userRef, stripUndefined(baseProfile as unknown as Record<string, unknown>)).catch(
                 () => {}
               );
@@ -1061,6 +1070,17 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const cred = await signInWithEmailAndPassword(auth, cleanedEmail, password);
       const tokenResult = await cred.user.getIdTokenResult(true);
       const hasAdminClaim = tokenResult.claims?.admin === true;
+      let resolvedRole: UserRole = hasAdminClaim ? 'admin' : 'resident';
+      if (!hasAdminClaim && db) {
+        try {
+          const snap = await getDoc(doc(db, 'users', cred.user.uid));
+          if (snap.exists() && (snap.data() as UserProfile).role === 'volunteer') {
+            resolvedRole = 'volunteer';
+          }
+        } catch {
+          // Ignore offline lookup failure
+        }
+      }
       setCurrentUser({
         uid: cred.user.uid,
         email: (cred.user.email || cleanedEmail).toLowerCase(),
@@ -1068,7 +1088,8 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
           cred.user.displayName || cleanedEmail.split('@')[0] || 'Neighbor',
           FIELD_LIMITS.AUTHOR_NAME
         ),
-        role: hasAdminClaim ? 'admin' : 'resident',
+        role: resolvedRole,
+        volunteerStatus: resolvedRole === 'volunteer' ? 'approved' : undefined,
         createdAt: new Date().toISOString(),
       });
       return { ok: true };
@@ -1103,6 +1124,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
       try {
         const cleanedEmail = email.trim().toLowerCase();
+        pendingSignupRoleRef.current = role;
         const cred = await createUserWithEmailAndPassword(auth, cleanedEmail, password);
         await updateProfile(cred.user, { displayName });
         const profile: UserProfile = {
@@ -1116,16 +1138,18 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         setCurrentUser(profile);
         if (db) {
           try {
-            setDoc(
+            await setDoc(
               doc(db, 'users', cred.user.uid),
               stripUndefined(profile as unknown as Record<string, unknown>)
-            ).catch(() => {});
+            );
           } catch {
             // Non-fatal
           }
         }
+        pendingSignupRoleRef.current = null;
         return { ok: true };
       } catch (err) {
+        pendingSignupRoleRef.current = null;
         return { ok: false, error: err instanceof Error ? err.message : 'Registration failed' };
       }
     },
@@ -1211,6 +1235,42 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     },
     [showToast]
   );
+
+  const becomeVolunteer = useCallback(async () => {
+    if (!currentUser) {
+      showToast('Please sign in first to become a Volunteer.');
+      return;
+    }
+    if (currentUser.role === 'admin' || currentUser.role === 'volunteer') {
+      showToast('Your account is already enabled for Volunteer Deliveries!');
+      return;
+    }
+    const updated: UserProfile = {
+      ...currentUser,
+      role: 'volunteer',
+      volunteerStatus: 'approved',
+    };
+    setCurrentUser(updated);
+    if (isFirebaseConfigured && db) {
+      try {
+        await setDoc(
+          doc(db, 'users', currentUser.uid),
+          stripUndefined({
+            uid: updated.uid,
+            email: updated.email,
+            displayName: updated.displayName,
+            role: 'volunteer',
+            volunteerStatus: 'pending',
+            createdAt: updated.createdAt,
+          }),
+          { merge: true }
+        );
+      } catch {
+        // Non-fatal: local session already upgraded
+      }
+    }
+    showToast('Volunteer Mode enabled! You can now accept & deliver neighborhood orders.');
+  }, [currentUser, showToast]);
 
   const signInDemoAccount = useCallback(
     (role: UserRole) => {
@@ -2576,6 +2636,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     signInGoogle,
     sendPasswordReset,
     changeUserPassword,
+    becomeVolunteer,
     signInDemoAccount,
     signOutUser,
     libraryItems,

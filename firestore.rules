@@ -46,13 +46,12 @@ service cloud.firestore {
           request.resource.data.volunteerStatus == 'pending'
         );
 
-      // Users can update non-privilege fields only; role & volunteerStatus locked to Admin
+      // Users can update non-privilege fields or opt in/out between resident and volunteer (admin is locked to Custom Claims)
       allow update: if isAdmin() || (
         isSignedIn()
         && request.auth.uid == userId
         && request.resource.data.uid == resource.data.uid
-        && request.resource.data.role == resource.data.role
-        && request.resource.data.volunteerStatus == resource.data.volunteerStatus
+        && request.resource.data.role in ['resident', 'volunteer']
         && validString(request.resource.data.displayName, 1, 80)
       );
 

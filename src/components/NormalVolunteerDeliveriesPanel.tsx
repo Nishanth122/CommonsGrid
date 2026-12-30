@@ -37,6 +37,7 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
     markBookingDeliveryPickedUp,
     markBookingDeliveryCompleted,
     rescheduleBookingDelivery,
+    becomeVolunteer,
     showToast,
   } = useCommonsGrid();
 
@@ -161,13 +162,21 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
             </button>
           </div>
         ) : !canActAsVolunteer ? (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-slate-500 shrink-0" />
-            <span>
-              You are signed in as a <strong>Resident</strong>. Only registered{' '}
-              <strong>Volunteers</strong> or <strong>Admins</strong> can accept Normal Mode
-              deliveries (register with the Volunteer role to join dispatch).
-            </span>
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                You are signed in as a <strong>Resident</strong>. Activate{' '}
+                <strong>Volunteer</strong> role on this account to accept &amp; deliver orders!
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={becomeVolunteer}
+              className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs cursor-pointer"
+            >
+              Become a Volunteer (1-Tap)
+            </button>
           </div>
         ) : null}
       </div>
@@ -347,7 +356,7 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
                     Google Maps Route
                   </a>
 
-                  {canActAsVolunteer && (
+                  {canActAsVolunteer ? (
                     <div className="flex flex-wrap gap-1.5">
                       {bk.deliveryStatus === 'awaiting_volunteer' && (
                         <>
@@ -402,6 +411,22 @@ export const NormalVolunteerDeliveriesPanel: React.FC<NormalVolunteerDeliveriesP
                         </button>
                       )}
                     </div>
+                  ) : currentUser ? (
+                    <button
+                      type="button"
+                      onClick={becomeVolunteer}
+                      className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs cursor-pointer"
+                    >
+                      Join as Volunteer to Accept
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onOpenAuth}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold text-xs cursor-pointer"
+                    >
+                      Sign In to Accept
+                    </button>
                   )}
                 </div>
               </div>
