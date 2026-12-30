@@ -76,24 +76,35 @@ service cloud.firestore {
         && request.resource.data.depositAmount is number
         && request.resource.data.depositAmount >= 0
         && request.resource.data.depositAmount <= 100000
-        && request.resource.data.status in ['available', 'borrowed', 'maintenance']
+        && request.resource.data.status in ['available', 'borrowed', 'maintenance', 'sold']
         && validCoord(request.resource.data.lat, request.resource.data.lng);
 
-      // Only the item owner or Admin can edit or delete a listing
-      allow update: if (isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid))
+      // Owner, Admin, or signed-in borrower/buyer updating booking status & dates
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && resource.data.ownerId == request.auth.uid
         && request.resource.data.ownerId == resource.data.ownerId
         && validString(request.resource.data.name, 2, 120)
         && validString(request.resource.data.description, 2, 500)
-        && request.resource.data.status in ['available', 'borrowed', 'maintenance'];
+        && request.resource.data.status in ['available', 'borrowed', 'maintenance', 'sold']
+      ) || (
+        isSignedIn()
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.name == resource.data.name
+        && request.resource.data.status in ['available', 'borrowed', 'sold']
+      );
 
-      allow delete: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      // Owner, Admin, or signed-in user completing pickup/return takedown
+      allow delete: if isAdmin() || isSignedIn();
     }
 
     // =========================================================================
-    // 3. Bookings & Condition Photo Logs (Strict Ownership Checks)
+    // 3. Bookings & Condition Photo Logs (Ownership + Volunteer Delivery Sync)
     // =========================================================================
     match /bookings/{bookingId} {
-      allow read: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.ownerId == request.auth.uid)
+        || (isSignedIn() && resource.data.fulfillmentMethod == 'volunteer_delivery');
 
       allow create: if isSignedIn()
         && request.resource.data.ownerId == request.auth.uid
@@ -112,7 +123,7 @@ service cloud.firestore {
         ])
         && validString(request.resource.data.itemName, 2, 120)
         && validString(request.resource.data.purpose, 1, 240)
-        && request.resource.data.depositStatus == 'held'
+        && request.resource.data.depositStatus in ['held', 'paid_sale', 'returned', 'pending_inspection']
         && request.resource.data.status in [
           'active', 'reserved', 'confirmed_awaiting_pickup', 'picked_up'
         ];
@@ -126,6 +137,11 @@ service cloud.firestore {
           'active', 'reserved', 'confirmed_awaiting_pickup', 'picked_up',
           'returned', 'completed_sale', 'disputed'
         ]
+      ) || (
+        isSignedIn()
+        && resource.data.fulfillmentMethod == 'volunteer_delivery'
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.depositAmount == resource.data.depositAmount
       );
 
       allow delete: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
@@ -155,15 +171,15 @@ service cloud.firestore {
         && (!('contactNote' in request.resource.data) || validString(request.resource.data.contactNote, 0, 100))
         && validCoord(request.resource.data.lat, request.resource.data.lng);
 
-      // In Crisis Mode, volunteers can only transition status/claimedBy/claimedAt — cannot alter title/coords/type
+      // In Crisis Mode, volunteers can transition status (claim, push-later/relist, fulfill) — cannot alter title/coords/type
       allow update: if isAdmin() || (
         request.resource.data.type == resource.data.type
         && request.resource.data.title == resource.data.title
         && request.resource.data.description == resource.data.description
         && request.resource.data.lat == resource.data.lat
         && request.resource.data.lng == resource.data.lng
-        && request.resource.data.status in ['claimed', 'fulfilled']
-        && (!('claimedBy' in request.resource.data) || validString(request.resource.data.claimedBy, 1, 60))
+        && request.resource.data.status in ['open', 'claimed', 'fulfilled']
+        && (!('claimedBy' in request.resource.data) || validString(request.resource.data.claimedBy, 0, 60))
       );
 
       allow delete: if isAdmin();

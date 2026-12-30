@@ -14,6 +14,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(BleMeshPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Disable Chrome DevTools / WebView inspection in production release APKs

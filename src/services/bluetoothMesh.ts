@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { BleClient, textToDataView, dataViewToText, type ScanResult } from '@capacitor-community/bluetooth-le';
 import type { BluetoothMeshMessage, CrisisCategory, CrisisUrgency } from '../types';
 import {
@@ -12,6 +12,43 @@ import {
   FIELD_LIMITS,
   sanitizeText,
 } from '../utils/security';
+
+interface NativeBleMeshPlugin {
+  requestMeshPermissions(): Promise<{ granted: boolean }>;
+  getMeshStatus(): Promise<{
+    supported: boolean;
+    enabled: boolean;
+    permissionsGranted: boolean;
+    advertising: boolean;
+    scanning: boolean;
+  }>;
+  startMeshNode(): Promise<{
+    ok: boolean;
+    gattServer: boolean;
+    advertising: boolean;
+    scanning: boolean;
+  }>;
+  stopMeshNode(): Promise<{ ok: boolean }>;
+  setLatestPacket(options: { payload: string }): Promise<{ ok: boolean }>;
+  sendPacketToPeer(options: {
+    deviceId: string;
+    payload: string;
+  }): Promise<{ ok: boolean; incomingPayload?: string }>;
+  addListener(
+    eventName: 'peerDiscovered',
+    listenerFunc: (data: { deviceId: string; name: string; rssi: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'packetReceived',
+    listenerFunc: (data: { payload: string; deviceId: string }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'meshStatusChanged',
+    listenerFunc: (data: { advertising: boolean; errorCode?: number }) => void
+  ): Promise<PluginListenerHandle>;
+}
+
+const NativeBleMesh = registerPlugin<NativeBleMeshPlugin>('BleMesh');
 
 // Custom CommonsGrid Mesh GATT Service & Characteristic UUIDs
 export const COMMONSGRID_BLE_SERVICE_UUID = '0000c901-0000-1000-8000-00805f9b34fb';
@@ -53,8 +90,11 @@ export function getLocalMeshDeviceId(): string {
 class BluetoothMeshEngine {
   private initialized = false;
   private scanning = false;
+  private advertising = false;
+  private nativeListenersAttached = false;
   private peers = new Map<string, DiscoveredMeshPeer>();
   private seenIds = new Set<string>();
+  private lastRelayAttemptByPeer = new Map<string, number>();
   private peerListeners = new Set<(peers: DiscoveredMeshPeer[]) => void>();
   private messageListeners = new Set<(messages: BluetoothMeshMessage[]) => void>();
 
@@ -67,6 +107,47 @@ class BluetoothMeshEngine {
     const all = await getAllMeshMessages();
     all.forEach((m) => this.seenIds.add(m.msgId));
     this.messageListeners.forEach((cb) => cb(all));
+  }
+
+  isAdvertisingActive(): boolean {
+    return this.advertising;
+  }
+
+  private async attachNativeListeners() {
+    if (this.nativeListenersAttached || !isBluetoothMeshSupported()) return;
+    this.nativeListenersAttached = true;
+    try {
+      await NativeBleMesh.addListener('peerDiscovered', (data) => {
+        const peer: DiscoveredMeshPeer = {
+          deviceId: data.deviceId,
+          name: sanitizeText(data.name || 'CommonsGrid Peer', 40),
+          rssi: data.rssi ?? -70,
+          lastSeen: new Date().toISOString(),
+        };
+        this.peers.set(peer.deviceId, peer);
+        this.emitPeers();
+
+        // Auto-relay queued messages to newly spotted peers (throttled per peer every 15s)
+        const now = Date.now();
+        const lastAttempt = this.lastRelayAttemptByPeer.get(peer.deviceId) || 0;
+        if (now - lastAttempt > 15000) {
+          this.lastRelayAttemptByPeer.set(peer.deviceId, now);
+          this.relayQueueToConnectedPeers().catch(() => {});
+        }
+      });
+
+      await NativeBleMesh.addListener('packetReceived', (data) => {
+        if (data.payload) {
+          this.ingestIncomingPacket(data.payload).catch(() => {});
+        }
+      });
+
+      await NativeBleMesh.addListener('meshStatusChanged', (data) => {
+        this.advertising = Boolean(data.advertising);
+      });
+    } catch {
+      this.nativeListenersAttached = false;
+    }
   }
 
   subscribePeers(cb: (peers: DiscoveredMeshPeer[]) => void): () => void {
@@ -86,21 +167,65 @@ class BluetoothMeshEngine {
       return { ok: false, error: 'Bluetooth Mesh is restricted to the standalone mobile app.' };
     }
     try {
+      // Request Android 12+ Nearby Devices (SCAN + CONNECT + ADVERTISE) + Location permissions
+      try {
+        const perm = await NativeBleMesh.requestMeshPermissions();
+        if (!perm.granted) {
+          return {
+            ok: false,
+            error: 'Please allow Nearby Devices & Bluetooth permissions so phones can advertise and scan each other.',
+          };
+        }
+      } catch {
+        // Fallback to BleClient init if native plugin not registered
+      }
+
       if (!this.initialized) {
-        await BleClient.initialize({ androidNeverForLocation: false });
+        try {
+          await BleClient.initialize({ androidNeverForLocation: false });
+          const enabled = await BleClient.isEnabled();
+          if (!enabled) {
+            await BleClient.requestEnable();
+          }
+        } catch {
+          // Continue to native mesh check
+        }
         this.initialized = true;
       }
+
+      await this.attachNativeListeners();
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'BLE init failed' };
     }
   }
 
-  async startScanning(): Promise<{ ok: boolean; error?: string }> {
+  async startScanning(): Promise<{ ok: boolean; advertising?: boolean; error?: string }> {
     const init = await this.initialize();
     if (!init.ok) return init;
-    if (this.scanning) return { ok: true };
 
+    // Preferred: Native Android BLE Mesh Node (Simultaneous GATT Server + Advertiser + Scanner!)
+    try {
+      const nodeRes = await NativeBleMesh.startMeshNode();
+      this.scanning = Boolean(nodeRes.scanning);
+      this.advertising = Boolean(nodeRes.advertising);
+
+      // Publish our newest local packet into our GATT server so scanning peers can read it too
+      const all = await getAllMeshMessages();
+      if (all.length > 0) {
+        await NativeBleMesh.setLatestPacket({ payload: JSON.stringify(all[0]) }).catch(() => {});
+      }
+      return { ok: true, advertising: this.advertising };
+    } catch (nativeErr) {
+      // If Bluetooth is explicitly off or permissions missing, report clear message
+      const msg = nativeErr instanceof Error ? nativeErr.message : '';
+      if (msg.includes('Bluetooth is turned OFF') || msg.includes('permissions')) {
+        return { ok: false, error: msg };
+      }
+    }
+
+    // Fallback: Central-only BLE scan
+    if (this.scanning) return { ok: true };
     try {
       this.scanning = true;
       await BleClient.requestLEScan(
@@ -124,7 +249,7 @@ class BluetoothMeshEngine {
         this.stopScanning();
       }, 20000);
 
-      return { ok: true };
+      return { ok: true, advertising: false };
     } catch (err) {
       this.scanning = false;
       return { ok: false, error: err instanceof Error ? err.message : 'BLE scan failed' };
@@ -132,14 +257,21 @@ class BluetoothMeshEngine {
   }
 
   async stopScanning(): Promise<void> {
-    if (!isBluetoothMeshSupported() || !this.scanning) return;
+    if (!isBluetoothMeshSupported()) return;
     try {
-      await BleClient.stopLEScan();
+      await NativeBleMesh.stopMeshNode();
     } catch {
-      // Ignore stop errors
-    } finally {
-      this.scanning = false;
+      // Ignore
     }
+    if (this.scanning) {
+      try {
+        await BleClient.stopLEScan();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+    this.scanning = false;
+    this.advertising = false;
   }
 
   async createAndQueueMessage(params: {
@@ -210,6 +342,10 @@ class BluetoothMeshEngine {
     this.seenIds.add(msg.msgId);
     await saveMeshMessage(msg);
     await this.emitMessages();
+    // Publish newest packet on our local GATT Server so incoming peer reads receive it
+    if (isBluetoothMeshSupported()) {
+      NativeBleMesh.setLatestPacket({ payload: JSON.stringify(msg) }).catch(() => {});
+    }
     await this.relayQueueToConnectedPeers([msg]);
     return { ok: true, message: msg };
   }
@@ -311,6 +447,35 @@ class BluetoothMeshEngine {
     let relayedPackets = 0;
 
     for (const peer of this.peers.values()) {
+      // Preferred: Native Android GATT client with 512-byte MTU negotiation
+      let usedNative = false;
+      try {
+        for (const msg of relayable.slice(0, 6)) {
+          const forwarded: BluetoothMeshMessage = {
+            ...msg,
+            hopCount: msg.hopCount + 1,
+          };
+          const payload = JSON.stringify(forwarded);
+          if (new TextEncoder().encode(payload).length > FIELD_LIMITS.MESH_MAX_BYTES) {
+            continue;
+          }
+          const res = await NativeBleMesh.sendPacketToPeer({
+            deviceId: peer.deviceId,
+            payload,
+          });
+          usedNative = true;
+          if (res.ok) {
+            relayedPackets++;
+          }
+          if (res.incomingPayload) {
+            await this.ingestIncomingPacket(res.incomingPayload);
+          }
+        }
+        if (usedNative) continue;
+      } catch {
+        // Fall through to BleClient fallback if native send failed
+      }
+
       try {
         await BleClient.connect(peer.deviceId);
         for (const msg of relayable.slice(0, 10)) {

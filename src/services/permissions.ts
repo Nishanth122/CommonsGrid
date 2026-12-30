@@ -1,9 +1,13 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { Camera } from '@capacitor/camera';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { BleClient } from '@capacitor-community/bluetooth-le';
 import type { PermissionStateValue, PlatformPermissionsState } from '../types';
+
+const NativeBleMesh = registerPlugin<{
+  requestMeshPermissions(): Promise<{ granted: boolean }>;
+}>('BleMesh');
 
 export function isNativeMobileApp(): boolean {
   return Capacitor.isNativePlatform();
@@ -200,6 +204,12 @@ export async function requestBluetoothPermission(): Promise<PermissionStateValue
     return 'unsupported';
   }
   try {
+    try {
+      const perm = await NativeBleMesh.requestMeshPermissions();
+      if (!perm.granted) return 'denied';
+    } catch {
+      // Fall back to BleClient
+    }
     await BleClient.initialize({ androidNeverForLocation: false });
     const enabled = await BleClient.isEnabled();
     if (!enabled) {

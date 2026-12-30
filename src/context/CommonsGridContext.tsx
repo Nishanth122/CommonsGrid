@@ -27,8 +27,10 @@ import {
   doc,
   getDoc,
   onSnapshot,
+  query,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import type {
   AppMode,
@@ -399,6 +401,24 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const toastTimer = useRef<number | null>(null);
 
+  // Clean Firestore document write helper (strips undefined, non-blocking, safe offline)
+  const syncDocToCloud = useCallback(
+    (col: string, id: string, data: Record<string, unknown>, merge = false) => {
+      if (!isFirebaseConfigured || !db) return;
+      try {
+        const clean = stripUndefined(data);
+        if (merge) {
+          setDoc(doc(db, col, id), clean, { merge: true }).catch(() => {});
+        } else {
+          setDoc(doc(db, col, id), clean).catch(() => {});
+        }
+      } catch {
+        // Non-fatal: local state already updated & cached
+      }
+    },
+    []
+  );
+
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -721,11 +741,28 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
     });
 
+    const unsubLibrary = onSnapshot(
+      collection(db, 'libraryItems'),
+      (snap) => {
+        if (!snap.empty) {
+          const items = snap.docs
+            .map((d) => ({ ...(d.data() as LibraryItem), id: d.id }))
+            .filter((i) => i.status !== 'sold');
+          setLibraryItems(items);
+        }
+      },
+      () => {
+        // Offline / Firestore not yet enabled fallback uses local state
+      }
+    );
+
     const unsubPins = onSnapshot(
       collection(db, 'crisisPins'),
       (snap) => {
         if (!snap.empty) {
-          const pins = snap.docs.map((d) => ({ ...(d.data() as CrisisPin), id: d.id, synced: true }));
+          const pins = snap.docs
+            .map((d) => ({ ...(d.data() as CrisisPin), id: d.id, synced: true }))
+            .filter((p) => p.status !== 'fulfilled');
           setRawCrisisPins(pins);
         }
       },
@@ -738,7 +775,21 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       doc(db, 'disasterZones', 'active'),
       (snap) => {
         if (snap.exists()) {
-          setDisasterZone(snap.data() as DisasterZone);
+          const data = snap.data() as DisasterZone;
+          setDisasterZone(data.active ? data : null);
+        }
+      },
+      () => {}
+    );
+
+    const unsubAlert = onSnapshot(
+      doc(db, 'simulatedAlerts', 'active'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as GovtDisasterAlert & { cleared?: boolean };
+          setSimulatedAlert(data.cleared ? null : data);
+        } else {
+          setSimulatedAlert(null);
         }
       },
       () => {}
@@ -746,10 +797,66 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     return () => {
       unsubAuth();
+      unsubLibrary();
       unsubPins();
       unsubZone();
+      unsubAlert();
     };
   }, []);
+
+  // Real-time Firestore sync for Bookings once signed in (uses strict rule-compliant queries!)
+  useEffect(() => {
+    if (!isFirebaseConfigured || !db || !currentUser) return;
+
+    if (currentUser.role === 'admin') {
+      const unsubAll = onSnapshot(
+        collection(db, 'bookings'),
+        (snap) => {
+          if (!snap.empty) {
+            const cloudBookings = snap.docs.map((d) => ({
+              ...(d.data() as Booking),
+              id: d.id,
+            }));
+            setBookings(deduplicateBookings(cloudBookings));
+          }
+        },
+        () => {}
+      );
+      return () => unsubAll();
+    }
+
+    let ownList: Booking[] = [];
+    let volList: Booking[] = [];
+    const mergeBookings = () => {
+      const merged = deduplicateBookings([...ownList, ...volList]);
+      if (merged.length > 0) {
+        setBookings(merged);
+      }
+    };
+
+    const unsubOwn = onSnapshot(
+      query(collection(db, 'bookings'), where('ownerId', '==', currentUser.uid)),
+      (snap) => {
+        ownList = snap.docs.map((d) => ({ ...(d.data() as Booking), id: d.id }));
+        mergeBookings();
+      },
+      () => {}
+    );
+
+    const unsubVol = onSnapshot(
+      query(collection(db, 'bookings'), where('fulfillmentMethod', '==', 'volunteer_delivery')),
+      (snap) => {
+        volList = snap.docs.map((d) => ({ ...(d.data() as Booking), id: d.id }));
+        mergeBookings();
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubOwn();
+      unsubVol();
+    };
+  }, [currentUser?.uid, currentUser?.role]);
 
   // Permissions check on mount
   const refreshPermissions = useCallback(async () => {
@@ -1228,25 +1335,17 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
 
       setBookings((prev) => deduplicateBookings([booking, ...prev]));
+      const updatedItem: LibraryItem = {
+        ...item,
+        status: isSell ? 'sold' : 'borrowed',
+        bookedDates: Array.from(new Set([...item.bookedDates, ...dates])),
+      };
       setLibraryItems((prev) =>
-        prev.map((i) =>
-          i.id === item.id
-            ? {
-                ...i,
-                status: isSell ? 'sold' : 'borrowed',
-                bookedDates: Array.from(new Set([...i.bookedDates, ...dates])),
-              }
-            : i
-        )
+        prev.map((i) => (i.id === item.id ? updatedItem : i))
       );
 
-      if (isFirebaseConfigured && db) {
-        try {
-          setDoc(doc(db, 'bookings', booking.id), stripUndefined(booking as unknown as Record<string, unknown>)).catch(() => {});
-        } catch {
-          // Non-fatal: local booking already saved
-        }
-      }
+      syncDocToCloud('bookings', booking.id, booking as unknown as Record<string, unknown>);
+      syncDocToCloud('libraryItems', item.id, updatedItem as unknown as Record<string, unknown>, true);
 
       pushNotification(
         isSell ? 'Purchase Confirmed (UPI Paid)' : 'Booking Confirmed (UPI Deposit Paid)',
@@ -1290,20 +1389,18 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         timestamp: new Date().toISOString(),
       };
 
+      const updatedBooking: Booking = {
+        ...target,
+        deliveryStatus: 'volunteer_assigned',
+        assignedVolunteerName: volName,
+        assignedVolunteerUid: currentUser.uid,
+        deliveryScheduledFor: undefined,
+        deliveryMessages: [...(target.deliveryMessages || []), msg],
+      };
       setBookings((prev) =>
-        prev.map((b) =>
-          b.id === bookingId
-            ? {
-                ...b,
-                deliveryStatus: 'volunteer_assigned',
-                assignedVolunteerName: volName,
-                assignedVolunteerUid: currentUser.uid,
-                deliveryScheduledFor: undefined,
-                deliveryMessages: [...(b.deliveryMessages || []), msg],
-              }
-            : b
-        )
+        prev.map((b) => (b.id === bookingId ? updatedBooking : b))
       );
+      syncDocToCloud('bookings', bookingId, updatedBooking as unknown as Record<string, unknown>);
 
       pushNotification(
         '🚚 Volunteer On Their Way!',
@@ -1359,19 +1456,17 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         timestamp: nowIso,
       };
 
+      const updatedBooking: Booking = {
+        ...target,
+        status: target.listingMode === 'sell' ? target.status : 'picked_up',
+        deliveryStatus: 'picked_up_en_route',
+        volunteerPickupProof: pickupProof,
+        deliveryMessages: [...(target.deliveryMessages || []), msg],
+      };
       setBookings((prev) =>
-        prev.map((b) =>
-          b.id === bookingId
-            ? {
-                ...b,
-                status: b.listingMode === 'sell' ? b.status : 'picked_up',
-                deliveryStatus: 'picked_up_en_route',
-                volunteerPickupProof: pickupProof,
-                deliveryMessages: [...(b.deliveryMessages || []), msg],
-              }
-            : b
-        )
+        prev.map((b) => (b.id === bookingId ? updatedBooking : b))
       );
+      syncDocToCloud('bookings', bookingId, updatedBooking as unknown as Record<string, unknown>);
       // Take down the listing from the catalog once picked up
       takeDownListing(target.itemId);
       pushNotification(
@@ -1423,24 +1518,22 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       };
 
       const isReturnDropoff = target.deliveryScheduledFor === 'Return Pickup';
+      const updatedBooking: Booking = {
+        ...target,
+        status: isReturnDropoff
+          ? 'returned'
+          : target.listingMode === 'sell'
+          ? 'completed_sale'
+          : 'picked_up',
+        depositStatus: isReturnDropoff ? 'returned' : target.depositStatus,
+        deliveryStatus: 'delivered',
+        volunteerDropoffProof: dropoffProof,
+        deliveryMessages: [...(target.deliveryMessages || []), msg],
+      };
       setBookings((prev) =>
-        prev.map((b) =>
-          b.id === bookingId
-            ? {
-                ...b,
-                status: isReturnDropoff
-                  ? 'returned'
-                  : b.listingMode === 'sell'
-                  ? 'completed_sale'
-                  : 'picked_up',
-                depositStatus: isReturnDropoff ? 'returned' : b.depositStatus,
-                deliveryStatus: 'delivered',
-                volunteerDropoffProof: dropoffProof,
-                deliveryMessages: [...(b.deliveryMessages || []), msg],
-              }
-            : b
-        )
+        prev.map((b) => (b.id === bookingId ? updatedBooking : b))
       );
+      syncDocToCloud('bookings', bookingId, updatedBooking as unknown as Record<string, unknown>);
       // Always take down the completed/picked-up/returned listing from the catalog
       takeDownListing(target.itemId);
       pushNotification(
@@ -1470,20 +1563,18 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         timestamp: new Date().toISOString(),
       };
 
+      const updatedBooking: Booking = {
+        ...target,
+        deliveryStatus: 'awaiting_volunteer',
+        assignedVolunteerName: undefined,
+        assignedVolunteerUid: undefined,
+        deliveryScheduledFor: cleanTime,
+        deliveryMessages: [...(target.deliveryMessages || []), msg],
+      };
       setBookings((prev) =>
-        prev.map((b) =>
-          b.id === bookingId
-            ? {
-                ...b,
-                deliveryStatus: 'awaiting_volunteer',
-                assignedVolunteerName: undefined,
-                assignedVolunteerUid: undefined,
-                deliveryScheduledFor: cleanTime,
-                deliveryMessages: [...(b.deliveryMessages || []), msg],
-              }
-            : b
-        )
+        prev.map((b) => (b.id === bookingId ? updatedBooking : b))
       );
+      syncDocToCloud('bookings', bookingId, updatedBooking as unknown as Record<string, unknown>);
       pushNotification(
         '🕒 Delivery Rescheduled & Relisted',
         `"${target.itemName}" delivery pushed to ${cleanTime} and relisted in Open Deliveries.`,
@@ -1504,21 +1595,19 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         text: `🔄 Requested volunteer pickup to return "${target.itemName}" back to owner (${target.pickupAddress || 'Owner Hub'}).`,
         timestamp: new Date().toISOString(),
       };
+      const updatedBooking: Booking = {
+        ...target,
+        fulfillmentMethod: 'volunteer_delivery',
+        deliveryStatus: 'awaiting_volunteer',
+        assignedVolunteerName: undefined,
+        assignedVolunteerUid: undefined,
+        deliveryScheduledFor: 'Return Pickup',
+        deliveryMessages: [...(target.deliveryMessages || []), msg],
+      };
       setBookings((prev) =>
-        prev.map((b) =>
-          b.id === bookingId
-            ? {
-                ...b,
-                fulfillmentMethod: 'volunteer_delivery',
-                deliveryStatus: 'awaiting_volunteer',
-                assignedVolunteerName: undefined,
-                assignedVolunteerUid: undefined,
-                deliveryScheduledFor: 'Return Pickup',
-                deliveryMessages: [...(b.deliveryMessages || []), msg],
-              }
-            : b
-        )
+        prev.map((b) => (b.id === bookingId ? updatedBooking : b))
       );
+      syncDocToCloud('bookings', bookingId, updatedBooking as unknown as Record<string, unknown>);
       pushNotification(
         '🔄 Return Pickup Requested',
         `Listed "${target.itemName}" in Volunteer Deliveries for return pickup to owner.`,
@@ -1586,6 +1675,33 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
           };
         })
       );
+
+      if (targetBooking) {
+        const nextStatus: Booking['status'] =
+          log.phase === 'check-out'
+            ? targetBooking.listingMode === 'sell'
+              ? 'completed_sale'
+              : 'picked_up'
+            : log.condition === 'Damaged'
+            ? 'disputed'
+            : 'returned';
+        syncDocToCloud(
+          'bookings',
+          bookingId,
+          {
+            ...targetBooking,
+            status: nextStatus,
+            depositStatus:
+              log.phase === 'check-in'
+                ? log.condition === 'Damaged'
+                  ? 'pending_inspection'
+                  : 'returned'
+                : targetBooking.depositStatus,
+            conditionLogs: [...targetBooking.conditionLogs, entry],
+          } as unknown as Record<string, unknown>,
+          true
+        );
+      }
 
       if (log.phase === 'check-out' && targetBooking) {
         // Order picked up -> take down the listing from the active catalog
@@ -1883,17 +1999,18 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setLibraryItems((prev) =>
         prev.map((i) => (i.id === itemId ? { ...i, status } : i))
       );
+      syncDocToCloud('libraryItems', itemId, { status }, true);
       showToast(`Updated item status to ${status}`);
     },
-    [showToast]
+    [syncDocToCloud, showToast]
   );
 
   const deleteLibraryItem = useCallback(
     (itemId: string) => {
-      setLibraryItems((prev) => prev.filter((i) => i.id !== itemId));
+      takeDownListing(itemId);
       showToast('Removed item from Library inventory');
     },
-    [showToast]
+    [takeDownListing, showToast]
   );
 
   const convertLibraryItemToCrisisPin = useCallback(
@@ -2319,17 +2436,19 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     );
     setSimulatedAlert(alert);
     setDismissedAlertId(null);
+    syncDocToCloud('simulatedAlerts', 'active', alert as unknown as Record<string, unknown>);
     dispatchSystemNotification(
       '⚠️ Severe Weather Alert in your area in 2 hrs',
       'NDMA SACHET CAP 1.2 Alert — Download Offline Map & Prepare for Crisis Mode.'
     );
     showToast('Injected simulated NDMA SACHET CAP 1.2 Early Warning Alert');
-  }, [userLocation, showToast]);
+  }, [userLocation, syncDocToCloud, showToast]);
 
   const clearSimulatedAlert = useCallback(() => {
     setSimulatedAlert(null);
+    syncDocToCloud('simulatedAlerts', 'active', { cleared: true }, false);
     showToast('Cleared simulated government alert');
-  }, [showToast]);
+  }, [syncDocToCloud, showToast]);
 
   // Volunteers management
   const setVolunteerStatus = useCallback(

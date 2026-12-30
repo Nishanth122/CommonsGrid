@@ -158,16 +158,17 @@ export const BluetoothMeshPanel: React.FC<BluetoothMeshPanelProps> = ({ onRouteR
 
   const handleScan = async () => {
     setScanning(true);
-    setBleStatus('Scanning nearby CommonsGrid BLE peers...');
+    setBleStatus('Starting BLE Mesh Advertiser + GATT Server & scanning nearby phones...');
     const res = await bluetoothMeshEngine.startScanning();
     if (!res.ok) {
-      setBleStatus(res.error || 'Enable Bluetooth & Location permissions in Permissions Manager');
+      setBleStatus(res.error || 'Enable Bluetooth & Nearby Devices permissions in Permissions Manager');
       setScanning(false);
     } else {
-      setTimeout(() => {
-        setScanning(false);
-        setBleStatus(null);
-      }, 20000);
+      setBleStatus(
+        res.advertising
+          ? 'Mesh Radio LIVE: Advertising this phone & scanning for nearby CommonsGrid phones!'
+          : 'Mesh Scanning active (open Mesh tab on second phone to connect)'
+      );
     }
   };
 
@@ -297,11 +298,10 @@ export const BluetoothMeshPanel: React.FC<BluetoothMeshPanelProps> = ({ onRouteR
           <button
             type="button"
             onClick={handleScan}
-            disabled={scanning}
-            className="px-3 py-1.5 rounded-lg bg-amber-500 text-zinc-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            className="px-3 py-1.5 rounded-lg bg-amber-500 text-zinc-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
           >
-            <Radio className="w-3.5 h-3.5" />
-            {scanning ? 'Scanning...' : 'Scan Peers'}
+            <Radio className={`w-3.5 h-3.5 ${scanning ? 'animate-pulse' : ''}`} />
+            {scanning ? 'Mesh Live · Rescan' : 'Start Mesh & Scan'}
           </button>
           <button
             type="button"
