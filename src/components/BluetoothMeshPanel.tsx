@@ -19,6 +19,7 @@ import {
   getLocalMeshDeviceId,
   isBluetoothMeshSupported,
   type DiscoveredMeshPeer,
+  type MeshRadioStatus,
 } from '../services/bluetoothMesh';
 import type { BluetoothMeshMessage, CrisisCategory, CrisisUrgency } from '../types';
 import { useCommonsGrid } from '../context/CommonsGridContext';
@@ -95,6 +96,11 @@ export const BluetoothMeshPanel: React.FC<BluetoothMeshPanelProps> = ({ onRouteR
 
   const [peers, setPeers] = useState<DiscoveredMeshPeer[]>([]);
   const [messages, setMessages] = useState<BluetoothMeshMessage[]>([]);
+  const [radioStatus, setRadioStatus] = useState<MeshRadioStatus>({
+    gattServer: false,
+    advertising: false,
+    scanning: false,
+  });
   const [scanning, setScanning] = useState(false);
   const [msgText, setMsgText] = useState('');
   const [kind, setKind] = useState<BluetoothMeshMessage['kind']>('chat');
@@ -122,9 +128,11 @@ export const BluetoothMeshPanel: React.FC<BluetoothMeshPanelProps> = ({ onRouteR
     if (!isNative) return;
     const unsubPeers = bluetoothMeshEngine.subscribePeers(setPeers);
     const unsubMsgs = bluetoothMeshEngine.subscribeMessages(setMessages);
+    const unsubStatus = bluetoothMeshEngine.subscribeRadioStatus(setRadioStatus);
     return () => {
       unsubPeers();
       unsubMsgs();
+      unsubStatus();
     };
   }, [isNative]);
 
@@ -328,6 +336,42 @@ export const BluetoothMeshPanel: React.FC<BluetoothMeshPanelProps> = ({ onRouteR
           <div className="text-emerald-400 font-black text-sm">{unsyncedCount}</div>
           <div className="text-zinc-400">Pending Sync</div>
         </div>
+      </div>
+
+      {/* Live Native BLE Radio Diagnostics */}
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+        <span
+          className={`px-2 py-0.5 rounded-full border ${
+            radioStatus.gattServer
+              ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+              : 'bg-zinc-950 text-zinc-500 border-zinc-800'
+          }`}
+        >
+          GATT Server: {radioStatus.gattServer ? 'ON' : 'OFF'}
+        </span>
+        <span
+          className={`px-2 py-0.5 rounded-full border ${
+            radioStatus.advertising
+              ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+              : 'bg-zinc-950 text-zinc-500 border-zinc-800'
+          }`}
+        >
+          Advertising: {radioStatus.advertising ? 'ON' : 'OFF'}
+        </span>
+        <span
+          className={`px-2 py-0.5 rounded-full border ${
+            radioStatus.scanning
+              ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+              : 'bg-zinc-950 text-zinc-500 border-zinc-800'
+          }`}
+        >
+          Scanning: {radioStatus.scanning ? 'ON' : 'OFF'}
+        </span>
+        {radioStatus.errorCode !== undefined && (
+          <span className="px-2 py-0.5 rounded-full bg-red-950 text-red-300 border border-red-700">
+            BLE Err #{radioStatus.errorCode}
+          </span>
+        )}
       </div>
 
       {bleStatus && (

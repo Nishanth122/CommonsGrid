@@ -44,8 +44,21 @@ interface NativeBleMeshPlugin {
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'meshStatusChanged',
-    listenerFunc: (data: { advertising: boolean; errorCode?: number }) => void
+    listenerFunc: (data: {
+      advertising: boolean;
+      scanning?: boolean;
+      gattServer?: boolean;
+      errorCode?: number;
+      scanErrorCode?: number;
+    }) => void
   ): Promise<PluginListenerHandle>;
+}
+
+export interface MeshRadioStatus {
+  gattServer: boolean;
+  advertising: boolean;
+  scanning: boolean;
+  errorCode?: number;
 }
 
 const NativeBleMesh = registerPlugin<NativeBleMeshPlugin>('BleMesh');
@@ -91,12 +104,36 @@ class BluetoothMeshEngine {
   private initialized = false;
   private scanning = false;
   private advertising = false;
+  private gattServerActive = false;
+  private lastErrorCode: number | undefined;
   private nativeListenersAttached = false;
   private peers = new Map<string, DiscoveredMeshPeer>();
   private seenIds = new Set<string>();
   private lastRelayAttemptByPeer = new Map<string, number>();
   private peerListeners = new Set<(peers: DiscoveredMeshPeer[]) => void>();
   private messageListeners = new Set<(messages: BluetoothMeshMessage[]) => void>();
+  private statusListeners = new Set<(status: MeshRadioStatus) => void>();
+
+  private emitRadioStatus() {
+    const snap: MeshRadioStatus = {
+      gattServer: this.gattServerActive,
+      advertising: this.advertising,
+      scanning: this.scanning,
+      errorCode: this.lastErrorCode,
+    };
+    this.statusListeners.forEach((cb) => cb(snap));
+  }
+
+  subscribeRadioStatus(cb: (status: MeshRadioStatus) => void): () => void {
+    this.statusListeners.add(cb);
+    cb({
+      gattServer: this.gattServerActive,
+      advertising: this.advertising,
+      scanning: this.scanning,
+      errorCode: this.lastErrorCode,
+    });
+    return () => this.statusListeners.delete(cb);
+  }
 
   private emitPeers() {
     const list = Array.from(this.peers.values());
@@ -144,6 +181,10 @@ class BluetoothMeshEngine {
 
       await NativeBleMesh.addListener('meshStatusChanged', (data) => {
         this.advertising = Boolean(data.advertising);
+        if (typeof data.scanning === 'boolean') this.scanning = data.scanning;
+        if (typeof data.gattServer === 'boolean') this.gattServerActive = data.gattServer;
+        this.lastErrorCode = data.errorCode ?? data.scanErrorCode;
+        this.emitRadioStatus();
       });
     } catch {
       this.nativeListenersAttached = false;
@@ -207,8 +248,11 @@ class BluetoothMeshEngine {
     // Preferred: Native Android BLE Mesh Node (Simultaneous GATT Server + Advertiser + Scanner!)
     try {
       const nodeRes = await NativeBleMesh.startMeshNode();
+      this.gattServerActive = Boolean(nodeRes.gattServer);
       this.scanning = Boolean(nodeRes.scanning);
       this.advertising = Boolean(nodeRes.advertising);
+      this.lastErrorCode = undefined;
+      this.emitRadioStatus();
 
       // Publish our newest local packet into our GATT server so scanning peers can read it too
       const all = await getAllMeshMessages();

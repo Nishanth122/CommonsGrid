@@ -37,37 +37,28 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Native Android BLE Mesh Plugin for CommonsGrid.
- * Runs BOTH BLE Peripheral (Advertiser + GATT Server) AND BLE Central (Scanner + GATT Client)
- * simultaneously so two Android phones running CommonsGrid can discover each other and exchange
- * store-and-forward JSON emergency packets with zero internet.
+ * Runs BOTH BLE Peripheral (Advertiser + GATT Server with Long-Write reassembly)
+ * AND BLE Central (Scanner + GATT Client with 512-byte MTU negotiation) simultaneously
+ * so two Android phones can discover each other and exchange JSON packets with zero internet.
  */
 @CapacitorPlugin(
     name = "BleMesh",
     permissions = {
-        @Permission(
-            alias = "bleScan",
-            strings = { Manifest.permission.BLUETOOTH_SCAN }
-        ),
-        @Permission(
-            alias = "bleConnect",
-            strings = { Manifest.permission.BLUETOOTH_CONNECT }
-        ),
-        @Permission(
-            alias = "bleAdvertise",
-            strings = { Manifest.permission.BLUETOOTH_ADVERTISE }
-        ),
-        @Permission(
-            alias = "location",
-            strings = { Manifest.permission.ACCESS_FINE_LOCATION }
-        )
+        @Permission(alias = "bleScan", strings = { Manifest.permission.BLUETOOTH_SCAN }),
+        @Permission(alias = "bleConnect", strings = { Manifest.permission.BLUETOOTH_CONNECT }),
+        @Permission(alias = "bleAdvertise", strings = { Manifest.permission.BLUETOOTH_ADVERTISE }),
+        @Permission(alias = "location", strings = { Manifest.permission.ACCESS_FINE_LOCATION })
     }
 )
 public class BleMeshPlugin extends Plugin {
@@ -83,14 +74,16 @@ public class BleMeshPlugin extends Plugin {
 
     private boolean isAdvertising = false;
     private boolean isScanning = false;
+    private boolean triedCompactAdvertiseFallback = false;
     private volatile byte[] latestOutboundBytes = new byte[0];
+    private final Map<String, ByteArrayOutputStream> preparedWriteBuffers = new ConcurrentHashMap<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private void ensureBluetoothHandles() {
         if (bluetoothManager == null) {
             bluetoothManager = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
         }
-        if (bluetoothManager != null && bluetoothAdapter == null) {
+        if (bluetoothManager != null) {
             bluetoothAdapter = bluetoothManager.getAdapter();
         }
     }
@@ -144,6 +137,7 @@ public class BleMeshPlugin extends Plugin {
         ret.put("supported", bluetoothAdapter != null);
         ret.put("enabled", bluetoothAdapter != null && bluetoothAdapter.isEnabled());
         ret.put("permissionsGranted", hasRequiredBlePermissions());
+        ret.put("gattServer", gattServer != null);
         ret.put("advertising", isAdvertising);
         ret.put("scanning", isScanning);
         call.resolve(ret);
@@ -175,8 +169,11 @@ public class BleMeshPlugin extends Plugin {
             return;
         }
 
+        // Cleanly restart scanning so tapping Rescan always refreshes BluetoothLeScanner
+        stopScanningInternal();
+
         boolean gattOk = startGattServerInternal();
-        boolean advOk = startAdvertisingInternal();
+        boolean advOk = startAdvertisingInternal(true);
         boolean scanOk = startScanningInternal();
 
         JSObject ret = new JSObject();
@@ -230,6 +227,7 @@ public class BleMeshPlugin extends Plugin {
 
     @SuppressLint("MissingPermission")
     private void stopGattServerInternal() {
+        preparedWriteBuffers.clear();
         if (gattServer != null) {
             try {
                 gattServer.close();
@@ -240,7 +238,7 @@ public class BleMeshPlugin extends Plugin {
     }
 
     @SuppressLint("MissingPermission")
-    private boolean startAdvertisingInternal() {
+    private boolean startAdvertisingInternal(boolean includeScanResponseName) {
         try {
             if (isAdvertising) return true;
             advertiser = bluetoothAdapter.getBluetoothLeAdvertiser();
@@ -256,19 +254,23 @@ public class BleMeshPlugin extends Plugin {
                 .setTimeout(0)
                 .build();
 
-            // Keep main advertisement payload compact (<31 bytes) with only our Service UUID
+            // Main advertisement carries ONLY the 128-bit Service UUID (18 bytes — always < 31-byte BLE cap)
             AdvertiseData advData = new AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
+                .setIncludeTxPowerLevel(false)
                 .addServiceUuid(new ParcelUuid(SERVICE_UUID))
                 .build();
 
-            // Put device name inside Scan Response so nearby peers can display friendly names
-            AdvertiseData scanResponse = new AdvertiseData.Builder()
-                .setIncludeDeviceName(true)
-                .build();
-
-            advertiser.startAdvertising(settings, advData, scanResponse, advertiseCallback);
-            isAdvertising = true;
+            if (includeScanResponseName) {
+                triedCompactAdvertiseFallback = false;
+                AdvertiseData scanResponse = new AdvertiseData.Builder()
+                    .setIncludeDeviceName(true)
+                    .build();
+                advertiser.startAdvertising(settings, advData, scanResponse, advertiseCallback);
+            } else {
+                triedCompactAdvertiseFallback = true;
+                advertiser.startAdvertising(settings, advData, advertiseCallback);
+            }
             return true;
         } catch (Exception e) {
             Log.e(TAG, "startAdvertisingInternal error", e);
@@ -291,7 +293,6 @@ public class BleMeshPlugin extends Plugin {
     @SuppressLint("MissingPermission")
     private boolean startScanningInternal() {
         try {
-            if (isScanning) return true;
             scanner = bluetoothAdapter.getBluetoothLeScanner();
             if (scanner == null) return false;
 
@@ -331,6 +332,8 @@ public class BleMeshPlugin extends Plugin {
             isAdvertising = true;
             JSObject ev = new JSObject();
             ev.put("advertising", true);
+            ev.put("scanning", isScanning);
+            ev.put("gattServer", gattServer != null);
             notifyListeners("meshStatusChanged", ev);
         }
 
@@ -338,8 +341,15 @@ public class BleMeshPlugin extends Plugin {
         public void onStartFailure(int errorCode) {
             isAdvertising = false;
             Log.w(TAG, "BLE Advertising failed with code: " + errorCode);
+            // If phone has a long Bluetooth name causing DATA_TOO_LARGE (code 1), retry without scan response name!
+            if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_DATA_TOO_LARGE && !triedCompactAdvertiseFallback) {
+                mainHandler.post(() -> startAdvertisingInternal(false));
+                return;
+            }
             JSObject ev = new JSObject();
             ev.put("advertising", false);
+            ev.put("scanning", isScanning);
+            ev.put("gattServer", gattServer != null);
             ev.put("errorCode", errorCode);
             notifyListeners("meshStatusChanged", ev);
         }
@@ -378,8 +388,23 @@ public class BleMeshPlugin extends Plugin {
         public void onScanFailed(int errorCode) {
             isScanning = false;
             Log.w(TAG, "BLE Scan failed with code: " + errorCode);
+            JSObject ev = new JSObject();
+            ev.put("advertising", isAdvertising);
+            ev.put("scanning", false);
+            ev.put("gattServer", gattServer != null);
+            ev.put("scanErrorCode", errorCode);
+            notifyListeners("meshStatusChanged", ev);
         }
     };
+
+    private void emitReceivedPacket(BluetoothDevice device, byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return;
+        String payload = new String(bytes, StandardCharsets.UTF_8);
+        JSObject ev = new JSObject();
+        ev.put("payload", payload);
+        ev.put("deviceId", device != null ? device.getAddress() : "unknown");
+        notifyListeners("packetReceived", ev);
+    }
 
     private final BluetoothGattServerCallback gattServerCallback = new BluetoothGattServerCallback() {
         @SuppressLint("MissingPermission")
@@ -394,15 +419,40 @@ public class BleMeshPlugin extends Plugin {
             byte[] value
         ) {
             if (CHAR_UUID.equals(characteristic.getUuid()) && value != null && value.length > 0) {
-                String payload = new String(value, StandardCharsets.UTF_8);
-                JSObject ev = new JSObject();
-                ev.put("payload", payload);
-                ev.put("deviceId", device != null ? device.getAddress() : "unknown");
-                notifyListeners("packetReceived", ev);
+                String devKey = device != null ? device.getAddress() : "unknown";
+                if (preparedWrite) {
+                    // Long BLE write split across multiple MTU chunks — buffer until onExecuteWrite
+                    ByteArrayOutputStream buf = preparedWriteBuffers.get(devKey);
+                    if (buf == null || offset == 0) {
+                        buf = new ByteArrayOutputStream();
+                        preparedWriteBuffers.put(devKey, buf);
+                    }
+                    if (buf.size() + value.length <= 2048) {
+                        buf.write(value, 0, value.length);
+                    }
+                } else {
+                    emitReceivedPacket(device, value);
+                }
             }
             if (responseNeeded && gattServer != null) {
                 try {
                     gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onExecuteWrite(BluetoothDevice device, int requestId, boolean execute) {
+            String devKey = device != null ? device.getAddress() : "unknown";
+            ByteArrayOutputStream buf = preparedWriteBuffers.remove(devKey);
+            if (execute && buf != null && buf.size() > 0) {
+                emitReceivedPacket(device, buf.toByteArray());
+            }
+            if (gattServer != null) {
+                try {
+                    gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null);
                 } catch (Exception ignored) {
                 }
             }
@@ -430,7 +480,8 @@ public class BleMeshPlugin extends Plugin {
 
     /**
      * Connects to a discovered peer's GATT Server, negotiates 512-byte MTU so full JSON packets
-     * fit in one BLE write, writes the packet, reads any waiting packet back, and disconnects cleanly.
+     * fit in one BLE write (or clean prepared long write if smaller), writes the packet,
+     * reads any waiting packet back, and disconnects cleanly.
      */
     @SuppressLint("MissingPermission")
     @PluginMethod
@@ -463,6 +514,7 @@ public class BleMeshPlugin extends Plugin {
             if (finished.compareAndSet(false, true)) {
                 if (gattRef[0] != null) {
                     try {
+                        gattRef[0].disconnect();
                         gattRef[0].close();
                     } catch (Exception ignored) {
                     }
@@ -470,7 +522,7 @@ public class BleMeshPlugin extends Plugin {
                 call.reject("BLE peer connection timed out");
             }
         };
-        mainHandler.postDelayed(timeoutTask, 10000);
+        mainHandler.postDelayed(timeoutTask, 12000);
 
         BluetoothGattCallback clientCallback = new BluetoothGattCallback() {
             @Override
@@ -538,7 +590,6 @@ public class BleMeshPlugin extends Plugin {
                 BluetoothGattCharacteristic characteristic,
                 int status
             ) {
-                // Also try reading the peer's latest packet before disconnecting
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     if (!gatt.readCharacteristic(characteristic)) {
                         succeedAndClose(gatt, null);
