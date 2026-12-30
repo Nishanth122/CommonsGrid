@@ -741,10 +741,12 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
     });
 
+    let librarySeededFromCloud = false;
     const unsubLibrary = onSnapshot(
       collection(db, 'libraryItems'),
       (snap) => {
-        if (!snap.empty) {
+        if (!snap.empty || librarySeededFromCloud) {
+          librarySeededFromCloud = true;
           const items = snap.docs
             .map((d) => ({ ...(d.data() as LibraryItem), id: d.id }))
             .filter((i) => i.status !== 'sold');
@@ -756,10 +758,12 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
     );
 
+    let pinsSeededFromCloud = false;
     const unsubPins = onSnapshot(
       collection(db, 'crisisPins'),
       (snap) => {
-        if (!snap.empty) {
+        if (!snap.empty || pinsSeededFromCloud) {
+          pinsSeededFromCloud = true;
           const pins = snap.docs
             .map((d) => ({ ...(d.data() as CrisisPin), id: d.id, synced: true }))
             .filter((p) => p.status !== 'fulfilled');
@@ -857,6 +861,23 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       unsubVol();
     };
   }, [currentUser?.uid, currentUser?.role]);
+
+  // One-time cloud catalog seed when Admin connects to a brand-new empty Firestore database
+  useEffect(() => {
+    if (!isFirebaseConfigured || !db || currentUser?.role !== 'admin') return;
+    const unsubSeedCheck = onSnapshot(collection(db, 'libraryItems'), (snap) => {
+      unsubSeedCheck();
+      if (snap.empty) {
+        INITIAL_LIBRARY_ITEMS.forEach((item) => {
+          syncDocToCloud('libraryItems', item.id, item as unknown as Record<string, unknown>);
+        });
+        INITIAL_CRISIS_PINS.forEach((pin) => {
+          syncDocToCloud('crisisPins', pin.id, pin as unknown as Record<string, unknown>);
+        });
+      }
+    });
+    return () => unsubSeedCheck();
+  }, [currentUser?.role, syncDocToCloud]);
 
   // Permissions check on mount
   const refreshPermissions = useCallback(async () => {
@@ -2511,8 +2532,18 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     localStorage.removeItem(STORAGE_KEY);
     resetActionCooldowns();
     await clearMeshMessages();
-    showToast('Demo state cleanly reset to initial baseline');
-  }, [showToast]);
+    if (isFirebaseConfigured && db && currentUser?.role === 'admin') {
+      INITIAL_LIBRARY_ITEMS.forEach((item) => {
+        syncDocToCloud('libraryItems', item.id, item as unknown as Record<string, unknown>);
+      });
+      INITIAL_CRISIS_PINS.forEach((pin) => {
+        syncDocToCloud('crisisPins', pin.id, pin as unknown as Record<string, unknown>);
+      });
+      syncDocToCloud('disasterZones', 'active', { active: false }, false);
+      syncDocToCloud('simulatedAlerts', 'active', { cleared: true }, false);
+    }
+    showToast('Demo state cleanly reset across cloud & local devices');
+  }, [currentUser?.role, syncDocToCloud, showToast]);
 
   const isAdmin = currentUser?.role === 'admin';
 

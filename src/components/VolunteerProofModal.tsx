@@ -11,7 +11,7 @@ import {
 import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import type { DropoffHandoverType } from '../types';
 import { isFirebaseConfigured, storage } from '../services/firebase';
-import { validateConditionPhotoFile } from '../utils/security';
+import { compressImageFileToDataUrl, validateConditionPhotoFile } from '../utils/security';
 
 const HANDOVER_OPTIONS: DropoffHandoverType[] = [
   'Handed Directly to Recipient',
@@ -92,13 +92,12 @@ export const VolunteerProofModal: React.FC<VolunteerProofModalProps> = ({
       }
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPhotoDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFileToDataUrl(file, 760, 0.72);
+      setPhotoDataUrl(compressed);
+    } catch {
+      onErrorToast('Could not process photo.');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {

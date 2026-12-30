@@ -35,7 +35,7 @@ import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage
 import { useCommonsGrid } from '../context/CommonsGridContext';
 import type { Booking, LibraryCategory, LibraryItem } from '../types';
 import { isFirebaseConfigured, storage } from '../services/firebase';
-import { FIELD_LIMITS, validateConditionPhotoFile } from '../utils/security';
+import { compressImageFileToDataUrl, FIELD_LIMITS, validateConditionPhotoFile } from '../utils/security';
 import { buildGoogleMapsPlaceUrl } from '../utils/geo';
 import { ListItemModal } from './ListItemModal';
 import { BookingCheckoutModal } from './BookingCheckoutModal';
@@ -236,13 +236,12 @@ export const LibraryOfThingsView: React.FC<LibraryOfThingsViewProps> = ({ onOpen
       }
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setLogPhoto(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFileToDataUrl(file, 760, 0.72);
+      setLogPhoto(compressed);
+    } catch {
+      showToast('Could not read photo.');
+    }
   };
 
   const handleSubmitConditionLog = (e: React.FormEvent) => {

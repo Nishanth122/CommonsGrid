@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { LocateFixed, MapPin, QrCode, ShoppingBag, Upload, Wrench, X } from 'lucide-react';
 import type { CrisisCategory, LibraryCategory, ListingMode } from '../types';
 import { useCommonsGrid } from '../context/CommonsGridContext';
-import { FIELD_LIMITS, validateConditionPhotoFile } from '../utils/security';
+import { compressImageFileToDataUrl, FIELD_LIMITS, validateConditionPhotoFile } from '../utils/security';
 
 interface ListItemModalProps {
   open: boolean;
@@ -26,7 +26,7 @@ export const ListItemModal: React.FC<ListItemModalProps> = ({ open, onClose }) =
 
   if (!open) return null;
 
-  const handleQrUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const check = validateConditionPhotoFile(file);
@@ -35,13 +35,12 @@ export const ListItemModal: React.FC<ListItemModalProps> = ({ open, onClose }) =
       e.target.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setUpiQrDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFileToDataUrl(file, 640, 0.78);
+      setUpiQrDataUrl(compressed);
+    } catch {
+      showToast('Could not read QR image.');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
