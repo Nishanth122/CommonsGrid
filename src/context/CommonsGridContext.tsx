@@ -1831,6 +1831,26 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const senderRole: 'borrower' | 'owner' | 'admin' =
         currentUser?.role === 'admin' ? 'admin' : 'borrower';
 
+      const target = bookings.find((b) => b.id === bookingId);
+      const newDispute = {
+        id: `disp-${Date.now()}`,
+        status: 'open' as const,
+        reason: cleanReason,
+        proposedExtraAmount: amount,
+        messages: [
+          {
+            id: `dmsg-${Date.now()}`,
+            senderName: sender,
+            senderRole,
+            text: cleanReason,
+            proposedExtraAmount: amount,
+            photoDataUrl: data.photoDataUrl,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        openedAt: new Date().toISOString(),
+      };
+
       setBookings((prev) =>
         prev.map((b) => {
           if (b.id !== bookingId) return b;
@@ -1838,27 +1858,23 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
             ...b,
             status: 'disputed',
             depositStatus: 'pending_inspection',
-            dispute: {
-              id: `disp-${Date.now()}`,
-              status: 'open',
-              reason: cleanReason,
-              proposedExtraAmount: amount,
-              messages: [
-                {
-                  id: `dmsg-${Date.now()}`,
-                  senderName: sender,
-                  senderRole,
-                  text: cleanReason,
-                  proposedExtraAmount: amount,
-                  photoDataUrl: data.photoDataUrl,
-                  timestamp: new Date().toISOString(),
-                },
-              ],
-              openedAt: new Date().toISOString(),
-            },
+            dispute: newDispute,
           };
         })
       );
+      if (target) {
+        syncDocToCloud(
+          'bookings',
+          bookingId,
+          {
+            ...target,
+            status: 'disputed',
+            depositStatus: 'pending_inspection',
+            dispute: newDispute,
+          } as unknown as Record<string, unknown>,
+          true
+        );
+      }
       pushNotification(
         'Dispute Opened',
         `Damage/issue dispute opened (proposed extra: ₹${amount}). Use Dispute Chat to agree on final price.`,
@@ -1890,6 +1906,17 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         FIELD_LIMITS.AUTHOR_NAME
       );
 
+      const target = bookings.find((b) => b.id === bookingId);
+      const newMsg = {
+        id: `dmsg-${Date.now()}`,
+        senderName,
+        senderRole: data.senderRole || (currentUser?.role === 'admin' ? 'admin' : 'borrower'),
+        text: cleanText,
+        proposedExtraAmount: proposed,
+        photoDataUrl: data.photoDataUrl,
+        timestamp: new Date().toISOString(),
+      };
+
       setBookings((prev) =>
         prev.map((b) => {
           if (b.id !== bookingId || !b.dispute) return b;
@@ -1899,22 +1926,27 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
               ...b.dispute,
               proposedExtraAmount:
                 proposed !== undefined ? proposed : b.dispute.proposedExtraAmount,
-              messages: [
-                ...b.dispute.messages,
-                {
-                  id: `dmsg-${Date.now()}`,
-                  senderName,
-                  senderRole: data.senderRole || (currentUser?.role === 'admin' ? 'admin' : 'borrower'),
-                  text: cleanText,
-                  proposedExtraAmount: proposed,
-                  photoDataUrl: data.photoDataUrl,
-                  timestamp: new Date().toISOString(),
-                },
-              ],
+              messages: [...b.dispute.messages, newMsg],
             },
           };
         })
       );
+      if (target?.dispute) {
+        syncDocToCloud(
+          'bookings',
+          bookingId,
+          {
+            ...target,
+            dispute: {
+              ...target.dispute,
+              proposedExtraAmount:
+                proposed !== undefined ? proposed : target.dispute.proposedExtraAmount,
+              messages: [...target.dispute.messages, newMsg],
+            },
+          } as unknown as Record<string, unknown>,
+          true
+        );
+      }
       showToast('Dispute message sent');
     },
     [currentUser, showToast]
@@ -1924,6 +1956,17 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
     (bookingId: string, agreedAmount: number) => {
       const finalAmt = Math.max(0, Math.round(Number(agreedAmount) || 0));
       const target = bookings.find((b) => b.id === bookingId);
+      const agreedMsg = {
+        id: `dmsg-${Date.now()}`,
+        senderName: currentUser?.displayName || 'Both Parties',
+        senderRole: 'borrower' as const,
+        text:
+          finalAmt === 0
+            ? 'Both parties agreed on ₹0 extra charge. Dispute closed.'
+            : `Agreed on ₹${finalAmt} extra repair payment via UPI.`,
+        proposedExtraAmount: finalAmt,
+        timestamp: new Date().toISOString(),
+      };
       setBookings((prev) =>
         prev.map((b) => {
           if (b.id !== bookingId || !b.dispute) return b;
@@ -1936,24 +1979,30 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
               status: finalAmt === 0 ? 'paid_resolved' : 'agreed',
               agreedExtraAmount: finalAmt,
               resolvedAt: finalAmt === 0 ? new Date().toISOString() : undefined,
-              messages: [
-                ...b.dispute.messages,
-                {
-                  id: `dmsg-${Date.now()}`,
-                  senderName: currentUser?.displayName || 'Both Parties',
-                  senderRole: 'borrower',
-                  text:
-                    finalAmt === 0
-                      ? 'Both parties agreed on ₹0 extra charge. Dispute closed.'
-                      : `Agreed on ₹${finalAmt} extra repair payment via UPI.`,
-                  proposedExtraAmount: finalAmt,
-                  timestamp: new Date().toISOString(),
-                },
-              ],
+              messages: [...b.dispute.messages, agreedMsg],
             },
           };
         })
       );
+      if (target?.dispute) {
+        syncDocToCloud(
+          'bookings',
+          bookingId,
+          {
+            ...target,
+            status: finalAmt === 0 ? 'returned' : target.status,
+            depositStatus: finalAmt === 0 ? 'returned' : target.depositStatus,
+            dispute: {
+              ...target.dispute,
+              status: finalAmt === 0 ? 'paid_resolved' : 'agreed',
+              agreedExtraAmount: finalAmt,
+              resolvedAt: finalAmt === 0 ? new Date().toISOString() : undefined,
+              messages: [...target.dispute.messages, agreedMsg],
+            },
+          } as unknown as Record<string, unknown>,
+          true
+        );
+      }
       if (finalAmt === 0 && target) {
         takeDownListing(target.itemId);
       }
@@ -1986,6 +2035,24 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
           };
         })
       );
+      if (target?.dispute) {
+        syncDocToCloud(
+          'bookings',
+          bookingId,
+          {
+            ...target,
+            status: 'returned',
+            depositStatus: 'returned',
+            dispute: {
+              ...target.dispute,
+              status: 'paid_resolved',
+              extraPaymentUtr: cleanUtr,
+              resolvedAt: new Date().toISOString(),
+            },
+          } as unknown as Record<string, unknown>,
+          true
+        );
+      }
       if (target) {
         takeDownListing(target.itemId);
       }
@@ -1996,7 +2063,7 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
       );
       showToast('Extra payment confirmed via UPI — Dispute resolved & listing taken down!');
     },
-    [bookings, takeDownListing, pushNotification, showToast]
+    [bookings, takeDownListing, syncDocToCloud, pushNotification, showToast]
   );
 
   const returnBooking = useCallback(
@@ -2014,11 +2081,22 @@ export const CommonsGridProvider: React.FC<{ children: React.ReactNode }> = ({ c
         )
       );
       if (target) {
+        syncDocToCloud(
+          'bookings',
+          bookingId,
+          {
+            ...target,
+            status: 'returned',
+            depositStatus:
+              target.depositStatus === 'pending_inspection' ? 'pending_inspection' : 'returned',
+          } as unknown as Record<string, unknown>,
+          true
+        );
         takeDownListing(target.itemId);
       }
       showToast('Item marked returned, deposit released & listing taken down');
     },
-    [bookings, takeDownListing, showToast]
+    [bookings, takeDownListing, syncDocToCloud, showToast]
   );
 
   const cancelBooking = useCallback(
